@@ -2,12 +2,14 @@ import React, { useEffect, useState } from 'react';
 import confetti from 'canvas-confetti';
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
   Sparkles,
   Ticket,
   UserCheck,
 } from 'lucide-react';
 import { AnimatedWinterBackdrop } from './AnimatedWinterBackdrop';
+import { GuestLandingPage } from './GuestLandingPage';
 import { isSupabaseConfigured } from '../utils/supabaseClient';
 import { RegistrationRecord, registerAttendee } from '../utils/registrationService';
 import { STORAGE_KEYS, loadFromStorage, saveToStorage } from '../utils/storage';
@@ -15,6 +17,7 @@ import { STORAGE_KEYS, loadFromStorage, saveToStorage } from '../utils/storage';
 const GUEST_PASS_KEY = `${STORAGE_KEYS.settings}_guest_pass_v1`;
 
 export const RegistrationMobileView: React.FC = () => {
+  const [showForm, setShowForm] = useState(false);
   const [savedPass, setSavedPass] = useState<RegistrationRecord | null>(() =>
     loadFromStorage<RegistrationRecord | null>(GUEST_PASS_KEY, null)
   );
@@ -60,11 +63,32 @@ export const RegistrationMobileView: React.FC = () => {
     });
   };
 
+  if (!showForm) {
+    return (
+      <GuestLandingPage
+        hasSavedPass={Boolean(savedPass)}
+        savedPassName={savedPass?.full_name}
+        onProceedToForm={() => setShowForm(true)}
+      />
+    );
+  }
+
   return (
-    <div className="relative min-h-screen w-full overflow-x-hidden bg-slate-950 text-slate-100 flex flex-col items-center justify-center px-4 py-8">
+    <div className="relative min-h-screen w-full overflow-x-hidden touch-pan-y bg-slate-950 text-slate-100 flex flex-col items-center justify-center px-4 py-8">
       <AnimatedWinterBackdrop theme="christmas" />
 
       <div className="relative z-10 w-full max-w-md space-y-5">
+        <div className="flex justify-start">
+          <button
+            type="button"
+            onClick={() => setShowForm(false)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-amber-200 transition cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to Event Details</span>
+          </button>
+        </div>
+
         {/* Header */}
         <div className="text-center space-y-2">
           <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-slate-900/85 border border-amber-300/35 shadow-lg backdrop-blur-md">
