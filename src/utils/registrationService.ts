@@ -8,6 +8,7 @@ export interface RegistrationRecord {
   full_name: string;
   email: string | null;
   contact_number: string | null;
+  device_id?: string | null;
   source: RegistrationSource;
   created_at: string;
 }
@@ -26,6 +27,9 @@ export interface RegisterAttendeeResult {
   isDuplicate?: boolean;
 }
 
+const DEVICE_ID_STORAGE_KEY = 'vonotec_device_id_v1';
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export function getKioskPin(): string {
   const raw = import.meta.env.VITE_KIOSK_PIN;
   return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : '1225';
@@ -33,6 +37,34 @@ export function getKioskPin(): string {
 
 export function normalizeNameKey(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function normalizePhoneDigits(phone: string): string {
+  return phone.replace(/\D/g, '');
+}
+
+export function getOrCreateDeviceId(): string {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const existing = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+      if (existing && existing.trim().length >= 8) {
+        return existing;
+      }
+      const next =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, next);
+      return next;
+    }
+  } catch {
+    // Fall back to an in-memory ID if localStorage is blocked
+  }
+  return `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export async function registerAttendee(
@@ -47,12 +79,32 @@ export async function registerAttendee(
   }
 
   const fullName = input.fullName.trim().replace(/\s+/g, ' ');
-  const email = input.email?.trim() || null;
-  const contactNumber = input.contactNumber?.trim().replace(/\s+/g, ' ') || null;
+  const emailRaw = input.email?.trim() ?? '';
+  const contactRaw = input.contactNumber?.trim().replace(/\s+/g, ' ') ?? '';
+  const email = emailRaw ? normalizeEmail(emailRaw) : null;
+  const contactNumber = contactRaw || null;
+  const phoneDigits = normalizePhoneDigits(contactRaw);
 
   if (fullName.length < 2) {
     return { ok: false, error: 'Please enter your full name (at least 2 characters).' };
   }
+
+  if (email && !EMAIL_REGEX.test(email)) {
+    return { ok: false, error: 'Please enter a valid email address.' };
+  }
+
+  if (contactNumber && phoneDigits.length < 7) {
+    return { ok: false, error: 'Please enter a valid mobile number (at least 7 digits).' };
+  }
+
+  if (input.source === 'mobile' && !email && phoneDigits.length < 7) {
+    return {
+      ok: false,
+      error: 'Please provide your email address or mobile number (at least one is required).',
+    };
+  }
+
+  const deviceId = input.source === 'mobile' ? getOrCreateDeviceId() : null;
 
   const { data, error } = await client
     .from('registrations')
@@ -60,6 +112,7 @@ export async function registerAttendee(
       full_name: fullName,
       email,
       contact_number: contactNumber,
+      device_id: deviceId,
       source: input.source,
     })
     .select()
@@ -67,12 +120,44 @@ export async function registerAttendee(
 
   if (error) {
     if (error.code === '23505') {
+      const detail = `${error.message ?? ''} ${error.details ?? ''}`.toLowerCase();
+      if (detail.includes('email')) {
+        return {
+          ok: false,
+          isDuplicate: true,
+          error: 'This email address is already registered for Paskong Vonotec!',
+        };
+      }
+      if (detail.includes('phone')) {
+        return {
+          ok: false,
+          isDuplicate: true,
+          error: 'This contact number is already registered for Paskong Vonotec!',
+        };
+      }
+      if (detail.includes('device')) {
+        return {
+          ok: false,
+          isDuplicate: true,
+          error:
+            'This device has already been used to check in. Ask the Usher Desk if you need assistance.',
+        };
+      }
       return {
         ok: false,
         isDuplicate: true,
         error: `"${fullName}" is already checked in for Paskong Vonotec!`,
       };
     }
+
+    if (error.code === '42501') {
+      return {
+        ok: false,
+        error:
+          'Public registration is currently paused by the event host. Please check in at the Usher Desk.',
+      };
+    }
+
     return { ok: false, error: error.message || 'Could not complete registration.' };
   }
 
@@ -131,6 +216,172 @@ export function subscribeToRegistrations(onChange: () => void): () => void {
   return () => {
     void client.removeChannel(channel);
   };
+}
+
+export async function fetchRegistrationOpen(): Promise<{ open: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { open: true };
+  }
+
+  const { data, error } = await client
+    .from('app_settings')
+    .select('registration_open')
+    .eq('key', 'event')
+    .maybeSingle();
+
+  if (error) {
+    return { open: true, error: error.message };
+  }
+
+  if (!data) {
+    return { open: true };
+  }
+
+  return { open: Boolean((data as { registration_open?: boolean }).registration_open) };
+}
+
+export async function setRegistrationOpen(
+  open: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, error: 'Supabase is not configured yet.' };
+  }
+
+  const { error } = await client.from('app_settings').upsert(
+    {
+      key: 'event',
+      registration_open: open,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'key' }
+  );
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  return { ok: true };
+}
+
+export function subscribeToRegistrationStatus(onChange: (open: boolean) => void): () => void {
+  const client = getSupabaseClient();
+  if (!client) return () => {};
+
+  const channel = client
+    .channel('app_settings_realtime')
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'app_settings', filter: 'key=eq.event' },
+      (payload) => {
+        const nextRow = payload.new as { registration_open?: unknown } | null;
+        if (nextRow && typeof nextRow.registration_open === 'boolean') {
+          onChange(nextRow.registration_open);
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    void client.removeChannel(channel);
+  };
+}
+
+function canonicalEmailKey(email: string): string | null {
+  const clean = normalizeEmail(email);
+  const atIdx = clean.indexOf('@');
+  if (atIdx <= 0) return null;
+  const localRaw = clean.slice(0, atIdx);
+  const domain = clean.slice(atIdx + 1);
+  const plusIdx = localRaw.indexOf('+');
+  const baseLocal = (plusIdx >= 0 ? localRaw.slice(0, plusIdx) : localRaw).replace(/\./g, '');
+  if (!baseLocal || !domain) return null;
+  return `${baseLocal}@${domain}`;
+}
+
+function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (Math.abs(m - n) > 2) return Math.abs(m - n);
+  const prev = Array.from({ length: n + 1 }, (_, j) => j);
+  const curr = new Array<number>(n + 1).fill(0);
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= n; j++) prev[j] = curr[j];
+  }
+  return prev[n];
+}
+
+function areSimilarNames(nameA: string, nameB: string): boolean {
+  const normA = normalizeNameKey(nameA);
+  const normB = normalizeNameKey(nameB);
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+
+  if (normA.length >= 6 && normB.length >= 6 && levenshteinDistance(normA, normB) <= 2) {
+    return true;
+  }
+
+  const tokensA = normA.split(' ');
+  const tokensB = normB.split(' ');
+  if (tokensA.length >= 2 && tokensB.length >= 2) {
+    const lastA = tokensA[tokensA.length - 1];
+    const lastB = tokensB[tokensB.length - 1];
+    if (lastA.length >= 3 && lastA === lastB && tokensA[0][0] === tokensB[0][0]) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Flags pairs of distinct registration records that share a phone tail,
+ * email alias (dots/+tag), or suspiciously similar name variant.
+ */
+export function findSuspiciousDuplicateIds(records: RegistrationRecord[]): Map<string, string> {
+  const flagged = new Map<string, string>();
+  const addFlag = (id: string, reason: string) => {
+    if (!flagged.has(id)) flagged.set(id, reason);
+  };
+
+  for (let i = 0; i < records.length; i++) {
+    const a = records[i];
+    const phoneTailA = a.contact_number ? normalizePhoneDigits(a.contact_number).slice(-7) : '';
+    const hasPhoneA = a.contact_number ? normalizePhoneDigits(a.contact_number).length >= 7 : false;
+    const emailKeyA = a.email ? canonicalEmailKey(a.email) : null;
+
+    for (let j = i + 1; j < records.length; j++) {
+      const b = records[j];
+      const hasPhoneB = b.contact_number ? normalizePhoneDigits(b.contact_number).length >= 7 : false;
+      const phoneTailB = b.contact_number ? normalizePhoneDigits(b.contact_number).slice(-7) : '';
+
+      if (hasPhoneA && hasPhoneB && phoneTailA === phoneTailB) {
+        const msg = `Possible duplicate phone with ${b.full_name}`;
+        addFlag(a.id, msg);
+        addFlag(b.id, `Possible duplicate phone with ${a.full_name}`);
+        continue;
+      }
+
+      const emailKeyB = b.email ? canonicalEmailKey(b.email) : null;
+      if (emailKeyA && emailKeyB && emailKeyA === emailKeyB) {
+        addFlag(a.id, `Email alias matches ${b.full_name}`);
+        addFlag(b.id, `Email alias matches ${a.full_name}`);
+        continue;
+      }
+
+      if (areSimilarNames(a.full_name, b.full_name)) {
+        addFlag(a.id, `Similar name to ${b.full_name}`);
+        addFlag(b.id, `Similar name to ${a.full_name}`);
+      }
+    }
+  }
+
+  return flagged;
 }
 
 /**

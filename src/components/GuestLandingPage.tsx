@@ -4,6 +4,7 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Lock,
   LogIn,
   MapPin,
   Shirt,
@@ -13,15 +14,18 @@ import { EVENT_LANDING_CONFIG } from '../data/eventLanding';
 interface GuestLandingPageProps {
   hasSavedPass: boolean;
   savedPassName?: string;
+  registrationOpen?: boolean;
   onProceedToForm: () => void;
 }
 
 export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
   hasSavedPass,
   savedPassName,
+  registrationOpen = true,
   onProceedToForm,
 }) => {
   const cfg = EVENT_LANDING_CONFIG;
+  const isClosedForNewGuests = !registrationOpen && !hasSavedPass;
 
   const detailCards = [
     {
@@ -110,13 +114,34 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
+                disabled={isClosedForNewGuests}
                 onClick={onProceedToForm}
-                className="bg-[#18355e] hover:bg-[#12294a] text-white px-7 py-3 rounded-full font-semibold text-sm shadow-md inline-flex items-center gap-2.5 cursor-pointer transition"
+                className={
+                  isClosedForNewGuests
+                    ? 'bg-slate-200 text-slate-500 border border-slate-300 px-7 py-3 rounded-full font-semibold text-sm inline-flex items-center gap-2.5 cursor-not-allowed'
+                    : 'bg-[#18355e] hover:bg-[#12294a] text-white px-7 py-3 rounded-full font-semibold text-sm shadow-md inline-flex items-center gap-2.5 cursor-pointer transition'
+                }
               >
-                <LogIn className="w-4 h-4 text-amber-300" />
-                <span>{hasSavedPass ? 'View My Party Pass' : cfg.signInButtonLabel}</span>
-                <ArrowRight className="w-4 h-4" />
+                {isClosedForNewGuests ? (
+                  <>
+                    <Lock className="w-4 h-4 text-slate-400" />
+                    <span>Registration Closed</span>
+                  </>
+                ) : (
+                  <>
+                    <LogIn className="w-4 h-4 text-amber-300" />
+                    <span>{hasSavedPass ? 'View My Party Pass' : cfg.signInButtonLabel}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
               </button>
+
+              {!registrationOpen && !hasSavedPass && (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-full">
+                  <Lock className="w-3.5 h-3.5 text-amber-600" />
+                  Paused by Event Host
+                </span>
+              )}
 
               {hasSavedPass && savedPassName && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
@@ -127,7 +152,9 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
             </div>
 
             <p className="text-xs text-slate-500 leading-relaxed max-w-md">
-              {cfg.signInInstruction}
+              {isClosedForNewGuests
+                ? 'Public check-in is currently paused by the event host. Guests with an existing pass or needing assistance may visit the Usher Desk.'
+                : cfg.signInInstruction}
             </p>
           </div>
         </div>

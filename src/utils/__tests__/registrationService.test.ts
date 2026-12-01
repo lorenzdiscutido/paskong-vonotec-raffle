@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { Participant } from '../../types/raffle';
 import {
   RegistrationRecord,
+  findSuspiciousDuplicateIds,
   mergeRegistrationsIntoParticipants,
+  normalizeEmail,
   normalizeNameKey,
+  normalizePhoneDigits,
 } from '../registrationService';
 
 describe('registrationService', () => {
@@ -80,5 +83,80 @@ describe('registrationService', () => {
     expect(removedCount).toBe(1);
     expect(merged).toHaveLength(1);
     expect(merged[0].id).toBe('p-manual');
+  });
+
+  it('normalizes emails and phone digits consistently', () => {
+    expect(normalizeEmail('  Juan.Cruz@Example.COM  ')).toBe('juan.cruz@example.com');
+    expect(normalizePhoneDigits('+63 (917) 123-4567')).toBe('639171234567');
+  });
+
+  it('flags suspicious duplicates by phone tail, email alias, or similar name while ignoring distinct guests', () => {
+    const records: RegistrationRecord[] = [
+      {
+        id: 'r-phone-1',
+        full_name: 'Ana Reyes',
+        email: null,
+        contact_number: '09171234567',
+        source: 'mobile',
+        created_at: '2026-12-01T08:00:00Z',
+      },
+      {
+        id: 'r-phone-2',
+        full_name: 'A. Santos',
+        email: null,
+        contact_number: '+63 917 123 4567',
+        source: 'mobile',
+        created_at: '2026-12-01T08:01:00Z',
+      },
+      {
+        id: 'r-email-1',
+        full_name: 'Carlos Mendoza',
+        email: 'juan.cruz+2@gmail.com',
+        contact_number: null,
+        source: 'mobile',
+        created_at: '2026-12-01T08:02:00Z',
+      },
+      {
+        id: 'r-email-2',
+        full_name: 'Carlito Gomez',
+        email: 'juancruz@gmail.com',
+        contact_number: null,
+        source: 'mobile',
+        created_at: '2026-12-01T08:03:00Z',
+      },
+      {
+        id: 'r-name-1',
+        full_name: 'Juan Dela Cruz',
+        email: 'jdc1@vonotec.com',
+        contact_number: null,
+        source: 'mobile',
+        created_at: '2026-12-01T08:04:00Z',
+      },
+      {
+        id: 'r-name-2',
+        full_name: 'Juan D. Cruz',
+        email: 'jdc2@vonotec.com',
+        contact_number: null,
+        source: 'mobile',
+        created_at: '2026-12-01T08:05:00Z',
+      },
+      {
+        id: 'r-clean',
+        full_name: 'Beatriz Villanueva',
+        email: 'beatriz@vonotec.com',
+        contact_number: '09189998888',
+        source: 'mobile',
+        created_at: '2026-12-01T08:06:00Z',
+      },
+    ];
+
+    const flagged = findSuspiciousDuplicateIds(records);
+    expect(flagged.has('r-phone-1')).toBe(true);
+    expect(flagged.has('r-phone-2')).toBe(true);
+    expect(flagged.has('r-email-1')).toBe(true);
+    expect(flagged.has('r-email-2')).toBe(true);
+    expect(flagged.has('r-name-1')).toBe(true);
+    expect(flagged.has('r-name-2')).toBe(true);
+    expect(flagged.has('r-clean')).toBe(false);
   });
 });

@@ -7,7 +7,9 @@ import {
   ExternalLink,
   FileSpreadsheet,
   Monitor,
+  PauseCircle,
   Pencil,
+  PlayCircle,
   Plus,
   Projector,
   RefreshCw,
@@ -36,8 +38,11 @@ import { DEFAULT_SETTINGS, THEME_CONFIG } from '../data/defaults';
 import { ClimbDurationInput } from './ClimbDurationInput';
 import { isSupabaseConfigured } from '../utils/supabaseClient';
 import {
+  fetchRegistrationOpen,
   fetchRegistrations,
   mergeRegistrationsIntoParticipants,
+  setRegistrationOpen as updateRegistrationOpen,
+  subscribeToRegistrationStatus,
 } from '../utils/registrationService';
 
 interface ManageModalProps {
@@ -112,6 +117,8 @@ export const ManageModal: React.FC<ManageModalProps> = ({
   const [backupFeedback, setBackupFeedback] = useState<string | null>(null);
   const [cloudSyncFeedback, setCloudSyncFeedback] = useState<string | null>(null);
   const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [registrationOpen, setRegistrationOpen] = useState(true);
+  const [togglingRegOpen, setTogglingRegOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -120,6 +127,21 @@ export const ManageModal: React.FC<ManageModalProps> = ({
     const timer = window.setTimeout(() => setPendingConfirm(null), 4000);
     return () => window.clearTimeout(timer);
   }, [pendingConfirm]);
+
+  useEffect(() => {
+    if ((!isOpen && !embedded) || !isSupabaseConfigured()) return;
+    let cancelled = false;
+    void fetchRegistrationOpen().then(({ open }) => {
+      if (!cancelled) setRegistrationOpen(open);
+    });
+    const unsub = subscribeToRegistrationStatus((open) => {
+      setRegistrationOpen(open);
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [isOpen, embedded]);
 
   useEffect(() => {
     if (!isOpen || embedded) return;
@@ -1260,6 +1282,44 @@ export const ManageModal: React.FC<ManageModalProps> = ({
                   </a>
                   {isSupabaseConfigured() && (
                     <>
+                      <button
+                        type="button"
+                        disabled={togglingRegOpen}
+                        onClick={async () => {
+                          onPlayClick();
+                          const nextOpen = !registrationOpen;
+                          setTogglingRegOpen(true);
+                          const res = await updateRegistrationOpen(nextOpen);
+                          setTogglingRegOpen(false);
+                          if (res.ok) {
+                            setRegistrationOpen(nextOpen);
+                            setCloudSyncFeedback(
+                              nextOpen
+                                ? 'Public guest registration REOPENED.'
+                                : 'Public guest registration PAUSED (Usher Kiosk remains open).'
+                            );
+                          } else {
+                            setCloudSyncFeedback(`Toggle failed: ${res.error ?? 'Unknown error'}`);
+                          }
+                        }}
+                        className={`px-3 py-2 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50 ${
+                          registrationOpen
+                            ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/40 text-emerald-200'
+                            : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
+                        }`}
+                      >
+                        {registrationOpen ? (
+                          <>
+                            <PauseCircle className="w-3.5 h-3.5" />
+                            <span>Pause Check-In</span>
+                          </>
+                        ) : (
+                          <>
+                            <PlayCircle className="w-3.5 h-3.5" />
+                            <span>Reopen Check-In</span>
+                          </>
+                        )}
+                      </button>
                       <button
                         type="button"
                         disabled={cloudSyncing}

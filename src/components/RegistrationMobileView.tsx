@@ -4,6 +4,7 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  Lock,
   Sparkles,
   Ticket,
   UserCheck,
@@ -11,7 +12,12 @@ import {
 import { AnimatedWinterBackdrop } from './AnimatedWinterBackdrop';
 import { GuestLandingPage } from './GuestLandingPage';
 import { isSupabaseConfigured } from '../utils/supabaseClient';
-import { RegistrationRecord, registerAttendee } from '../utils/registrationService';
+import {
+  RegistrationRecord,
+  fetchRegistrationOpen,
+  registerAttendee,
+  subscribeToRegistrationStatus,
+} from '../utils/registrationService';
 import { STORAGE_KEYS, loadFromStorage, saveToStorage } from '../utils/storage';
 
 const GUEST_PASS_KEY = `${STORAGE_KEYS.settings}_guest_pass_v1`;
@@ -26,8 +32,24 @@ export const RegistrationMobileView: React.FC = () => {
   const [contactNumber, setContactNumber] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [registrationOpen, setRegistrationOpen] = useState(true);
 
   const supabaseReady = isSupabaseConfigured();
+
+  useEffect(() => {
+    if (!supabaseReady) return;
+    let cancelled = false;
+    void fetchRegistrationOpen().then(({ open }) => {
+      if (!cancelled) setRegistrationOpen(open);
+    });
+    const unsub = subscribeToRegistrationStatus((open) => {
+      setRegistrationOpen(open);
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [supabaseReady]);
 
   useEffect(() => {
     if (savedPass) {
@@ -68,6 +90,7 @@ export const RegistrationMobileView: React.FC = () => {
       <GuestLandingPage
         hasSavedPass={Boolean(savedPass)}
         savedPassName={savedPass?.full_name}
+        registrationOpen={registrationOpen}
         onProceedToForm={() => setShowForm(true)}
       />
     );
@@ -184,12 +207,29 @@ export const RegistrationMobileView: React.FC = () => {
               />
             </div>
 
+            <div className="rounded-xl border border-slate-700/80 bg-slate-950/70 px-3.5 py-2.5 text-xs text-slate-300">
+              Provide <strong className="text-amber-200">at least one</strong> verified contact
+              below (<span className="text-rose-400">*</span> Email or Mobile Number). One entry per
+              person and device.
+            </div>
+
+            {!registrationOpen && (
+              <div className="rounded-xl border border-amber-400/40 bg-amber-950/60 px-3.5 py-2.5 text-xs text-amber-200 flex items-start gap-2">
+                <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+                <span>
+                  Public check-in is currently paused by the event host. Please check in at the
+                  Usher Desk if you need assistance.
+                </span>
+              </div>
+            )}
+
             <div className="space-y-1">
               <label
                 htmlFor="guest-email"
                 className="block text-xs font-bold uppercase tracking-wider text-slate-300"
               >
-                Email Address <span className="text-slate-500 font-normal">(Optional)</span>
+                Email Address{' '}
+                <span className="text-slate-400 font-normal">(Required if no mobile #)</span>
               </label>
               <input
                 id="guest-email"
@@ -207,7 +247,8 @@ export const RegistrationMobileView: React.FC = () => {
                 htmlFor="guest-contact"
                 className="block text-xs font-bold uppercase tracking-wider text-slate-300"
               >
-                Contact Number <span className="text-slate-500 font-normal">(Optional)</span>
+                Mobile Number{' '}
+                <span className="text-slate-400 font-normal">(Required if no email)</span>
               </label>
               <input
                 id="guest-contact"
@@ -229,11 +270,17 @@ export const RegistrationMobileView: React.FC = () => {
 
             <button
               type="submit"
-              disabled={submitting || !supabaseReady}
+              disabled={submitting || !supabaseReady || !registrationOpen}
               className="vonotec-festive-btn w-full py-3 rounded-xl font-display font-bold text-base flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <UserCheck className="w-5 h-5" />
-              <span>{submitting ? 'Checking In...' : 'Check In to the Party'}</span>
+              <span>
+                {!registrationOpen
+                  ? 'Registration Paused'
+                  : submitting
+                    ? 'Checking In...'
+                    : 'Check In to the Party'}
+              </span>
             </button>
           </form>
         )}
