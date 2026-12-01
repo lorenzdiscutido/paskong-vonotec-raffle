@@ -51,9 +51,9 @@ export const SplashRevealOverlay: React.FC<SplashRevealOverlayProps> = ({
       unveiledPullIdRef.current = pullId;
       clearAllTimers();
       setRevealedPullId(pullId);
-      onCardUnveiled?.();
-
-      if (!overlayRef.current || overlayRef.current.getClientRects().length > 0) {
+      const isVisible = !overlayRef.current || overlayRef.current.getClientRects().length > 0;
+      if (isVisible) {
+        onCardUnveiled?.();
         confetti({
           particleCount: 95,
           spread: 80,

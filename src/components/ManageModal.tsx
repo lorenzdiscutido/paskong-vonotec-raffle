@@ -207,7 +207,10 @@ export const ManageModal: React.FC<ManageModalProps> = ({
     if (!bulkText.trim()) return;
     onPlayClick();
     const { participants: parsed } = parseParticipantsCsv(bulkText);
-    if (parsed.length === 0) return;
+    if (parsed.length === 0) {
+      setImportFeedback('No valid participant names found in pasted text.');
+      return;
+    }
 
     const outcome = mergeImportedParticipants(participants, parsed, duplicateStrategy, false);
     setParticipants(outcome.merged);

@@ -171,6 +171,8 @@ function MainStageApp({
   const syncRef = useRef<ReturnType<typeof createWishSyncChannel> | null>(null);
   const completedSeqRef = useRef(-1);
   const externalProjectorSeenRef = useRef(0);
+  const projectorInstanceIdRef = useRef(createId());
+  const dataVersionRef = useRef(0);
   const reRaceSlotRef = useRef<{
     replacePullId: string;
     returnToSummary: boolean;
@@ -203,12 +205,18 @@ function MainStageApp({
     const handleStorageEvent = (e: StorageEvent) => {
       if (!e.newValue) return;
       try {
-        if (e.key === STORAGE_KEYS.participants) {
-          setParticipants(JSON.parse(e.newValue));
-        } else if (e.key === STORAGE_KEYS.history) {
-          setHistory(JSON.parse(e.newValue));
-        } else if (e.key === STORAGE_KEYS.settings) {
-          setSettings(JSON.parse(e.newValue));
+        const parsed: unknown = JSON.parse(e.newValue);
+        if (e.key === STORAGE_KEYS.participants && Array.isArray(parsed)) {
+          setParticipants(parsed as Participant[]);
+        } else if (e.key === STORAGE_KEYS.history && Array.isArray(parsed)) {
+          setHistory(parsed as PullResult[]);
+        } else if (
+          e.key === STORAGE_KEYS.settings &&
+          parsed &&
+          typeof parsed === 'object' &&
+          !Array.isArray(parsed)
+        ) {
+          setSettings({ ...DEFAULT_SETTINGS, ...(parsed as Partial<RaffleSettings>) });
         }
       } catch (err) {
         console.warn('[storage] Ignored malformed cross-tab write:', err);
@@ -335,8 +343,6 @@ function MainStageApp({
         );
       }
 
-      setHistory((prev) => [...results, ...prev]);
-
       const slot = reRaceSlotRef.current;
       reRaceSlotRef.current = null;
 
@@ -350,6 +356,7 @@ function MainStageApp({
           const patchedBatch = slot.prevBatch.map((item, idx) =>
             idx === replaceIdx ? replacement : item
           );
+          setHistory((prev) => [replacement, ...prev]);
           setCurrentBatch(patchedBatch);
           setRevealIndex(replaceIdx);
           returnToSummaryAfterSingleRef.current = slot.returnToSummary;
@@ -359,6 +366,7 @@ function MainStageApp({
         }
       }
 
+      setHistory((prev) => [...results, ...prev]);
       returnToSummaryAfterSingleRef.current = false;
       setCurrentBatch(results);
       setRevealIndex(0);
@@ -424,17 +432,9 @@ function MainStageApp({
 
   const handleReRaceAbsent = useCallback(
     (pullId: string) => {
+      if (stage === 'racing') return;
       const target = currentBatch.find((item) => item.id === pullId);
       if (!target) return;
-
-      if (eligibleParticipants.length === 0) {
-        setAlertBanner('No active rappellers left to run a replacement race!');
-        setStage('idle');
-        if (!isProjector) openModalWithTab('participants');
-        return;
-      }
-
-      wishSound.playUiClick();
 
       const updatedBatch = currentBatch.map((item) =>
         item.id === pullId ? { ...item, status: 'absent' as const } : item
@@ -445,6 +445,15 @@ function MainStageApp({
           prev.map((item) => (item.id === pullId ? { ...item, status: 'absent' } : item))
         );
       }
+
+      if (eligibleParticipants.length === 0) {
+        setAlertBanner('No active rappellers left to run a replacement race!');
+        setStage('idle');
+        if (!isProjector) openModalWithTab('participants');
+        return;
+      }
+
+      wishSound.playUiClick();
 
       reRaceSlotRef.current =
         updatedBatch.length > 1
@@ -530,13 +539,16 @@ function MainStageApp({
         participants: cur.participants,
         history: cur.history,
         settings: cur.settings,
+        dataVersion: dataVersionRef.current,
       },
     });
   }, [isProjector]);
 
   useEffect(() => {
+    const instanceId = projectorInstanceIdRef.current;
     const channel = createWishSyncChannel((msg: SyncMessage) => {
       if (msg.type === 'PROJECTOR_HEARTBEAT') {
+        if (msg.senderId && msg.senderId === instanceId) return;
         if (!isProjector) {
           externalProjectorSeenRef.current = Date.now();
           setExternalProjectorActive(true);
@@ -544,6 +556,7 @@ function MainStageApp({
         return;
       }
       if (msg.type === 'PROJECTOR_RELEASE') {
+        if (msg.senderId && msg.senderId === instanceId) return;
         if (!isProjector) {
           externalProjectorSeenRef.current = 0;
           setExternalProjectorActive(false);
@@ -583,6 +596,10 @@ function MainStageApp({
           if (!yieldedToProjector) cur.handleReRaceAbsent(msg.pullId);
           break;
         case 'CMD_UPDATE_DATA':
+          dataVersionRef.current = Math.max(
+            dataVersionRef.current + 1,
+            msg.dataVersion ?? Date.now()
+          );
           if (msg.participants) setParticipants(msg.participants);
           if (msg.history) setHistory(msg.history);
           if (msg.settings) setSettings(msg.settings);
@@ -595,13 +612,15 @@ function MainStageApp({
     let heartbeatId: number | undefined;
     let expiryId: number | undefined;
     const handleBeforeUnload = () => {
-      if (isProjector) channel.post({ type: 'PROJECTOR_RELEASE' });
+      if (isProjector) {
+        channel.post({ type: 'PROJECTOR_RELEASE', senderId: instanceId });
+      }
     };
 
     if (isProjector) {
-      channel.post({ type: 'PROJECTOR_HEARTBEAT' });
+      channel.post({ type: 'PROJECTOR_HEARTBEAT', senderId: instanceId });
       heartbeatId = window.setInterval(() => {
-        channel.post({ type: 'PROJECTOR_HEARTBEAT' });
+        channel.post({ type: 'PROJECTOR_HEARTBEAT', senderId: instanceId });
       }, 2000);
       window.addEventListener('beforeunload', handleBeforeUnload);
     } else {
@@ -621,7 +640,7 @@ function MainStageApp({
       if (expiryId !== undefined) window.clearInterval(expiryId);
       if (isProjector) {
         window.removeEventListener('beforeunload', handleBeforeUnload);
-        channel.post({ type: 'PROJECTOR_RELEASE' });
+        channel.post({ type: 'PROJECTOR_RELEASE', senderId: instanceId });
       }
       channel.close();
       syncRef.current = null;
@@ -629,8 +648,17 @@ function MainStageApp({
   }, [postSnapshot, isProjector]);
 
   useEffect(() => {
+    dataVersionRef.current = Math.max(dataVersionRef.current + 1, Date.now());
+  }, [participants, history, settings]);
+
+  useEffect(() => {
     postSnapshot();
-  }, [stage, currentBatch, revealIndex, wishCaption, participants, history, settings, postSnapshot]);
+  }, [stage, currentBatch, revealIndex, participants, history, settings, postSnapshot]);
+
+  useEffect(() => {
+    if (!isProjector && Date.now() - externalProjectorSeenRef.current < 5000) return;
+    syncRef.current?.post({ type: 'STAGE_CAPTION', wishCaption });
+  }, [wishCaption, isProjector]);
 
   const handleResetDemo = () => {
     setParticipants(DEFAULT_PARTICIPANTS);

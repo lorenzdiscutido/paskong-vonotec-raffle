@@ -111,13 +111,14 @@ describe('csv utilities', () => {
             roundLabel: 'Round 1',
           },
         ],
-        settings: { raceDurationSeconds: 30, currentRoundLabel: 'Round 2' },
+        settings: { raceDurationSeconds: 30, dramaIntensity: 5, currentRoundLabel: 'Round 2' },
       })
     );
     expect(valid.ok).toBe(true);
     if (valid.ok) {
       expect(valid.data.participants).toHaveLength(1);
       expect(valid.data.history[0].roundLabel).toBe('Round 1');
+      expect(valid.data.settings?.dramaIntensity).toBe(1);
       expect(valid.data.settings?.raceDurationSeconds).toBe(30);
     }
 

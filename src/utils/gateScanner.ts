@@ -43,7 +43,8 @@ function readQueue(): GateQueueItem[] {
     if (typeof window === 'undefined' || !window.localStorage) return [];
     const parsed = JSON.parse(window.localStorage.getItem(GATE_QUEUE_KEY) || '[]');
     return Array.isArray(parsed) ? (parsed as GateQueueItem[]) : [];
-  } catch {
+  } catch (err) {
+    console.warn('[gateScanner] Failed to read gate queue:', err);
     return [];
   }
 }
@@ -52,9 +53,15 @@ function writeQueue(items: GateQueueItem[]): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
     window.localStorage.setItem(GATE_QUEUE_KEY, JSON.stringify(items));
-  } catch {
-    // Ignore storage errors
+  } catch (err) {
+    console.warn('[gateScanner] Failed to persist gate queue:', err);
   }
+}
+
+function isAuthError(error: { code?: string; message?: string; status?: number }): boolean {
+  if (error.status === 401 || error.status === 403 || error.code === '42501') return true;
+  const msg = (error.message ?? '').toLowerCase();
+  return msg.includes('jwt') || msg.includes('not authorized') || msg.includes('permission');
 }
 
 export function getGateQueueCount(): number {
@@ -88,6 +95,9 @@ export async function checkInGate(rawOrId: string): Promise<GateCheckInResult> {
   try {
     const { data, error } = await client.rpc('check_in_gate', { p_id: id });
     if (error) {
+      if (isAuthError(error as { code?: string; message?: string; status?: number })) {
+        return { outcome: 'forbidden', id };
+      }
       enqueueGateScan(id);
       return { outcome: 'queued', id };
     }
@@ -114,7 +124,8 @@ export async function checkInGate(rawOrId: string): Promise<GateCheckInResult> {
       contactNumber: row.contact_number ?? null,
       doorCheckedInAt: row.door_checked_in_at ?? null,
     };
-  } catch {
+  } catch (err) {
+    console.warn('[gateScanner] Network error during check-in, queueing offline:', err);
     enqueueGateScan(id);
     return { outcome: 'queued', id };
   }
@@ -140,13 +151,23 @@ export async function flushGateQueue(): Promise<{ syncedCount: number; remaining
   try {
     for (const item of queue) {
       try {
-        const { error } = await client.rpc('check_in_gate', { p_id: item.id });
+        const { data, error } = await client.rpc('check_in_gate', { p_id: item.id });
         if (error) {
+          console.warn('[gateScanner] Failed to flush queued scan:', error.message);
           remaining.push(item);
-        } else {
-          syncedCount += 1;
+          continue;
         }
-      } catch {
+        const row = (Array.isArray(data) ? data[0] : data) as
+          | { outcome?: GateCheckInOutcome }
+          | undefined;
+        const outcome = row?.outcome;
+        if (outcome === 'checked_in' || outcome === 'already_in') {
+          syncedCount += 1;
+        } else if (outcome === 'forbidden') {
+          remaining.push(item);
+        }
+      } catch (err) {
+        console.warn('[gateScanner] Network error flushing queued scan:', err);
         remaining.push(item);
       }
     }

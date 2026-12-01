@@ -64,13 +64,15 @@ export interface SyncStateSnapshot {
   participants: Participant[];
   history: PullResult[];
   settings: RaffleSettings;
+  dataVersion?: number;
 }
 
 export type SyncMessage =
   | { type: 'REQUEST_STATE' }
   | { type: 'STATE_SNAPSHOT'; payload: SyncStateSnapshot }
-  | { type: 'PROJECTOR_HEARTBEAT' }
-  | { type: 'PROJECTOR_RELEASE' }
+  | { type: 'STAGE_CAPTION'; wishCaption: string }
+  | { type: 'PROJECTOR_HEARTBEAT'; senderId?: string }
+  | { type: 'PROJECTOR_RELEASE'; senderId?: string }
   | { type: 'CMD_START_RACE'; count: number }
   | { type: 'CMD_SKIP_RACE' }
   | { type: 'CMD_ADVANCE_REVEAL' }
@@ -83,6 +85,7 @@ export type SyncMessage =
       participants?: Participant[];
       history?: PullResult[];
       settings?: RaffleSettings;
+      dataVersion?: number;
     };
 
 export function createWishSyncChannel(onMessage: (msg: SyncMessage) => void): {
@@ -118,12 +121,8 @@ export function createWishSyncChannel(onMessage: (msg: SyncMessage) => void): {
         }
       }
 
-      // Keep tab arbitration local to the same browser; relay all other state & commands remotely
-      if (
-        remoteHub &&
-        msg.type !== 'PROJECTOR_HEARTBEAT' &&
-        msg.type !== 'PROJECTOR_RELEASE'
-      ) {
+      // Relay all state, commands, and projector arbitration across both local and remote channels
+      if (remoteHub) {
         if (remoteHub.subscribed) {
           void remoteHub.channel.send({
             type: 'broadcast',

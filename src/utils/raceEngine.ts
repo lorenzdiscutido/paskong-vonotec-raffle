@@ -354,12 +354,27 @@ export function getRaceLeaderboard(sim: RaceSimulation): RappellerState[] {
   });
 }
 
-export function fastForwardRace(sim: RaceSimulation, maxSteps = 6000): RappellerState[] {
+export function fastForwardRace(sim: RaceSimulation, maxSteps = 10000): RappellerState[] {
   let steps = 0;
   while (!sim.isComplete && steps < maxSteps) {
     stepRaceSimulation(sim, 0.05);
     steps++;
   }
   const count = Math.min(sim.targetWinners, sim.rappellers.length);
+  if (!sim.isComplete && count > 0) {
+    const ranked = getRaceLeaderboard(sim);
+    for (const r of ranked) {
+      if (sim.finishedIds.length >= count) break;
+      if (r.state === 'finished') continue;
+      r.altitude = ROOFTOP_FLOOR;
+      r.velocity = 0;
+      r.state = 'finished';
+      r.eventLabel = 'ROOFTOP!';
+      r.finishRank = sim.finishedIds.length + 1;
+      r.finishTime = Number(sim.elapsed.toFixed(2));
+      sim.finishedIds.push(r.participant.id);
+    }
+    sim.isComplete = true;
+  }
   return getRaceLeaderboard(sim).slice(0, count);
 }

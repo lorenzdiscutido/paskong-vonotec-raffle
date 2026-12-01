@@ -34,7 +34,7 @@ interface HostControllerViewProps {
 
 export const HostControllerView: React.FC<HostControllerViewProps> = ({ embedded = false }) => {
   const [participants, setParticipants] = useState<Participant[]>(() =>
-    loadFromStorage(STORAGE_KEYS.participants, DEFAULT_PARTICIPANTS)
+    loadFromStorage(STORAGE_KEYS.participants, isSupabaseConfigured() ? [] : DEFAULT_PARTICIPANTS)
   );
   const [history, setHistory] = useState<PullResult[]>(() =>
     loadFromStorage(STORAGE_KEYS.history, [])
@@ -68,24 +68,55 @@ export const HostControllerView: React.FC<HostControllerViewProps> = ({ embedded
 
   useEffect(() => {
     const channel = createWishSyncChannel((msg: SyncMessage) => {
+      if (msg.type === 'STAGE_CAPTION') {
+        setWishCaption((prev) => (prev === msg.wishCaption ? prev : msg.wishCaption));
+        return;
+      }
       if (msg.type === 'STATE_SNAPSHOT') {
         const snap: SyncStateSnapshot = msg.payload;
         lastSnapshotAtRef.current = Date.now();
         setProjectorConnected(true);
-        setStage(snap.stage);
-        setCurrentBatch(snap.currentBatch);
-        setRevealIndex(snap.revealIndex);
-        setWishCaption(snap.wishCaption);
+        setStage((prev) => (prev === snap.stage ? prev : snap.stage));
+        setCurrentBatch((prev) =>
+          JSON.stringify(prev) === JSON.stringify(snap.currentBatch) ? prev : snap.currentBatch
+        );
+        setRevealIndex((prev) => (prev === snap.revealIndex ? prev : snap.revealIndex));
+        setWishCaption((prev) => (prev === snap.wishCaption ? prev : snap.wishCaption));
 
-        if (Date.now() - lastLocalEditAtRef.current > 1500) {
-          stateRef.current = {
-            participants: snap.participants,
-            history: snap.history,
-            settings: snap.settings,
-          };
-          setParticipants(snap.participants);
-          setHistory(snap.history);
-          setSettings(snap.settings);
+        const snapVer = snap.dataVersion ?? 0;
+        const canApplyData =
+          Date.now() - lastLocalEditAtRef.current > 1500 &&
+          (snapVer === 0 || snapVer >= lastLocalEditAtRef.current);
+
+        if (canApplyData) {
+          const cur = stateRef.current;
+          const nextParticipants =
+            JSON.stringify(cur.participants) !== JSON.stringify(snap.participants)
+              ? snap.participants
+              : cur.participants;
+          const nextHistory =
+            JSON.stringify(cur.history) !== JSON.stringify(snap.history)
+              ? snap.history
+              : cur.history;
+          const nextSettings =
+            JSON.stringify(cur.settings) !== JSON.stringify(snap.settings)
+              ? snap.settings
+              : cur.settings;
+
+          if (
+            nextParticipants !== cur.participants ||
+            nextHistory !== cur.history ||
+            nextSettings !== cur.settings
+          ) {
+            stateRef.current = {
+              participants: nextParticipants,
+              history: nextHistory,
+              settings: nextSettings,
+            };
+            if (nextParticipants !== cur.participants) setParticipants(nextParticipants);
+            if (nextHistory !== cur.history) setHistory(nextHistory);
+            if (nextSettings !== cur.settings) setSettings(nextSettings);
+          }
         }
       }
     });
@@ -107,9 +138,9 @@ export const HostControllerView: React.FC<HostControllerViewProps> = ({ embedded
     };
   }, []);
 
-  // Auto-sync live Supabase venue registrations while idle
+  // Auto-sync live Supabase venue registrations while idle (skipped when embedded alongside MainStageApp)
   useEffect(() => {
-    if (!isSupabaseConfigured() || stage !== 'idle') return;
+    if (embedded || !isSupabaseConfigured() || stage !== 'idle') return;
     let cancelled = false;
 
     const syncCloud = async () => {
@@ -144,14 +175,15 @@ export const HostControllerView: React.FC<HostControllerViewProps> = ({ embedded
       unsubscribe();
       window.clearInterval(pollTimer);
     };
-  }, [stage, settings.rafflePoolMode]);
+  }, [embedded, stage, settings.rafflePoolMode]);
 
   const broadcastUpdate = (patch: {
     participants?: Participant[];
     history?: PullResult[];
     settings?: RaffleSettings;
   }) => {
-    lastLocalEditAtRef.current = Date.now();
+    const version = Math.max(lastLocalEditAtRef.current + 1, Date.now());
+    lastLocalEditAtRef.current = version;
     let quotaExceeded = false;
     if (patch.participants) {
       quotaExceeded =
@@ -168,7 +200,7 @@ export const HostControllerView: React.FC<HostControllerViewProps> = ({ embedded
     if (quotaExceeded) {
       setStorageAlert('Browser storage is full — export Winners CSV or clear older history.');
     }
-    syncRef.current?.post({ type: 'CMD_UPDATE_DATA', ...patch });
+    syncRef.current?.post({ type: 'CMD_UPDATE_DATA', ...patch, dataVersion: version });
   };
 
   const handleSetParticipants: React.Dispatch<React.SetStateAction<Participant[]>> = (updater) => {
@@ -517,13 +549,26 @@ export const HostControllerView: React.FC<HostControllerViewProps> = ({ embedded
                   >
                     #{item.finishRank} {item.participant.name}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => syncRef.current?.post({ type: 'CMD_RERACE_ABSENT', pullId: item.id })}
-                    className="text-[10px] text-amber-300 hover:underline shrink-0 cursor-pointer"
-                  >
-                    Re-Race
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {item.status !== 'absent' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          syncRef.current?.post({ type: 'CMD_MARK_ABSENT', pullId: item.id })
+                        }
+                        className="text-[10px] text-rose-300 hover:underline cursor-pointer"
+                      >
+                        Mark Absent
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => syncRef.current?.post({ type: 'CMD_RERACE_ABSENT', pullId: item.id })}
+                      className="text-[10px] text-amber-300 hover:underline cursor-pointer"
+                    >
+                      Re-Race
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

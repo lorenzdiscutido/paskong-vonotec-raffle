@@ -55,9 +55,13 @@ export const RegistrationMobileView: React.FC = () => {
       width: 360,
       margin: 1,
       color: { dark: '#0e1f38', light: '#ffffff' },
-    }).then((url) => {
-      if (!cancelled) setQrDataUrl(url);
-    });
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch((err) => {
+        console.warn('[pass] Failed to render QR preview:', err);
+      });
     return () => {
       cancelled = true;
     };
@@ -121,7 +125,7 @@ export const RegistrationMobileView: React.FC = () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [supabaseReady, savedPass?.id, savedPass?.door_checked_in_at, showForm]);
+  }, [supabaseReady, savedPass?.id, savedPass?.door_checked_in_at]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -265,9 +269,15 @@ export const RegistrationMobileView: React.FC = () => {
               type="button"
               disabled={downloadingPng}
               onClick={async () => {
+                setErrorMsg(null);
                 setDownloadingPng(true);
                 try {
                   await downloadPartyPassPng(savedPass);
+                } catch (err) {
+                  console.warn('[pass] Failed to download PNG pass:', err);
+                  setErrorMsg(
+                    'Could not auto-download the PNG on this browser. Take a screenshot of your QR pass above.'
+                  );
                 } finally {
                   setDownloadingPng(false);
                 }
@@ -277,6 +287,12 @@ export const RegistrationMobileView: React.FC = () => {
               <Download className="w-4 h-4" />
               <span>{downloadingPng ? 'Preparing PNG...' : 'Save Pass as PNG'}</span>
             </button>
+
+            {errorMsg && (
+              <p className="text-xs text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded-lg px-3 py-2">
+                {errorMsg}
+              </p>
+            )}
 
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 px-4 py-3 text-xs text-slate-300 space-y-1">
               <p className="font-semibold text-white flex items-center justify-center gap-1.5">

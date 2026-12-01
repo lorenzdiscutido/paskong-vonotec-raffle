@@ -83,9 +83,10 @@ create unique index if not exists registrations_unique_email_idx
   on public.registrations (lower(trim(email)))
   where email is not null and trim(email) <> '';
 
+drop index if exists public.registrations_unique_phone_idx;
 create unique index if not exists registrations_unique_phone_idx
-  on public.registrations (regexp_replace(contact_number, '\D', '', 'g'))
-  where contact_number is not null and regexp_replace(contact_number, '\D', '', 'g') <> '';
+  on public.registrations (right(regexp_replace(contact_number, '\D', '', 'g'), 10))
+  where contact_number is not null and length(regexp_replace(contact_number, '\D', '', 'g')) >= 10;
 
 create unique index if not exists registrations_unique_mobile_device_idx
   on public.registrations (device_id)

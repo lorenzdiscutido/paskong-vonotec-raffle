@@ -287,16 +287,24 @@ export async function getGuestPassStatus(id: string): Promise<{
 }> {
   const client = getSupabaseClient();
   if (!client || !id) return { exists: true, doorCheckedInAt: null };
-  const { data, error } = await client.rpc('get_guest_pass_status', { p_id: id });
-  if (error) return { exists: true, doorCheckedInAt: null };
-  const row = (Array.isArray(data) ? data[0] : data) as
-    | { exists_in_db?: boolean; door_checked_in_at?: string | null }
-    | undefined;
-  if (!row) return { exists: true, doorCheckedInAt: null };
-  return {
-    exists: Boolean(row.exists_in_db),
-    doorCheckedInAt: row.door_checked_in_at ?? null,
-  };
+  try {
+    const { data, error } = await client.rpc('get_guest_pass_status', { p_id: id });
+    if (error) {
+      console.warn('[registration] Failed to check guest pass status:', error.message);
+      return { exists: true, doorCheckedInAt: null };
+    }
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | { exists_in_db?: boolean; door_checked_in_at?: string | null }
+      | undefined;
+    if (!row) return { exists: true, doorCheckedInAt: null };
+    return {
+      exists: Boolean(row.exists_in_db),
+      doorCheckedInAt: row.door_checked_in_at ?? null,
+    };
+  } catch (err) {
+    console.warn('[registration] Network error checking guest pass status:', err);
+    return { exists: true, doorCheckedInAt: null };
+  }
 }
 
 export async function fetchRegistrations(): Promise<{

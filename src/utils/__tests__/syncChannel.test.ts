@@ -94,6 +94,13 @@ describe('syncChannel', () => {
     chA.close();
     expect(removeChannelSpy).not.toHaveBeenCalled();
 
+    chB.post({ type: 'PROJECTOR_HEARTBEAT', senderId: 'proj-1' });
+    expect(sendSpy).toHaveBeenCalledWith({
+      type: 'broadcast',
+      event: 'sync',
+      payload: { type: 'PROJECTOR_HEARTBEAT', senderId: 'proj-1' },
+    });
+
     chB.post({ type: 'CMD_ADVANCE_REVEAL' });
     expect(sendSpy).toHaveBeenCalledWith({
       type: 'broadcast',

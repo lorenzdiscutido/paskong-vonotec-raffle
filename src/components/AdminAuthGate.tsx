@@ -106,15 +106,19 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({ title, subtitle, c
     setErrorMsg(null);
     setSubmitting(true);
 
-    const { error } = await client.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
+    try {
+      const { error } = await client.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
 
-    if (error) {
+      if (error) {
+        setSubmitting(false);
+        setErrorMsg(error.message || 'Invalid email or password.');
+      }
+    } catch (err) {
       setSubmitting(false);
-      setErrorMsg(error.message || 'Invalid email or password.');
-      return;
+      setErrorMsg(err instanceof Error ? err.message : 'Network error while signing in.');
     }
   };
 

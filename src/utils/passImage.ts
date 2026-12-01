@@ -21,7 +21,23 @@ function drawRoundedRect(
   r: number | number[]
 ): void {
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, r);
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  const [tl, tr, br, bl] = Array.isArray(r)
+    ? [r[0] ?? 0, r[1] ?? 0, r[2] ?? 0, r[3] ?? 0]
+    : [r, r, r, r];
+  ctx.moveTo(x + tl, y);
+  ctx.lineTo(x + w - tr, y);
+  ctx.arcTo(x + w, y, x + w, y + tr, tr);
+  ctx.lineTo(x + w, y + h - br);
+  ctx.arcTo(x + w, y + h, x + w - br, y + h, br);
+  ctx.lineTo(x + bl, y + h);
+  ctx.arcTo(x, y + h, x, y + h - bl, bl);
+  ctx.lineTo(x, y + tl);
+  ctx.arcTo(x, y, x + tl, y, tl);
+  ctx.closePath();
 }
 
 /**
@@ -172,6 +188,22 @@ export async function downloadPartyPassPng(pass: RegistrationRecord): Promise<vo
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
   link.download = `paskong-vonotec-pass-${safeSlug || 'guest'}.png`;
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob((b) => resolve(b), 'image/png')
+  );
+  if (blob) {
+    const objectUrl = URL.createObjectURL(blob);
+    link.href = objectUrl;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    return;
+  }
+
   link.href = canvas.toDataURL('image/png');
+  document.body.appendChild(link);
   link.click();
+  document.body.removeChild(link);
 }

@@ -48,12 +48,17 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
   const [manualBusyId, setManualBusyId] = useState<string | null>(null);
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const mountedRef = useRef(true);
   const lastScanRef = useRef<{ raw: string; at: number }>({ raw: '', at: 0 });
   const supabaseReady = isSupabaseConfigured();
 
   const refreshRoster = useCallback(async () => {
     if (!supabaseReady) return;
-    const { records: rows } = await fetchRegistrations();
+    const { records: rows, error } = await fetchRegistrations();
+    if (error) {
+      console.warn('[gateScanner] Failed to refresh roster:', error);
+      return;
+    }
     setRecords(rows);
   }, [supabaseReady]);
 
@@ -157,20 +162,28 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
           // Ignore per-frame decode misses
         }
       );
+      if (!mountedRef.current) {
+        await stopCamera();
+        return;
+      }
       setCameraActive(true);
     } catch (err) {
       scannerRef.current = null;
       setCameraActive(false);
-      setCameraError(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Could not access camera. Check browser camera permissions or use manual lookup below.'
-      );
+          : typeof err === 'string' && err.trim()
+          ? err
+          : 'Could not access camera. Check browser camera permissions or use manual lookup below.';
+      setCameraError(msg);
     }
   }, [processScan, stopCamera]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       void stopCamera();
     };
   }, [stopCamera]);

@@ -95,4 +95,19 @@ describe('raceEngine', () => {
     expect(sim.isComplete).toBe(true);
     expect(fastForwardRace(sim)).toEqual([]);
   });
+
+  it('completes 1-participant and 300s-duration fastForwardRace cleanly with valid ranks', () => {
+    const solo = createRaceSimulation(makeRappellers(1), 3, 0.55, 10);
+    const soloWinners = fastForwardRace(solo);
+    expect(solo.isComplete).toBe(true);
+    expect(soloWinners).toHaveLength(1);
+    expect(soloWinners[0].finishRank).toBe(1);
+
+    const longRace = createRaceSimulation(makeRappellers(5), 2, 0.55, 300);
+    const longWinners = fastForwardRace(longRace);
+    expect(longRace.isComplete).toBe(true);
+    expect(longWinners).toHaveLength(2);
+    expect(longWinners.map((w) => w.finishRank)).toEqual([1, 2]);
+    expect(longWinners.every((w) => typeof w.finishTime === 'number')).toBe(true);
+  });
 });
