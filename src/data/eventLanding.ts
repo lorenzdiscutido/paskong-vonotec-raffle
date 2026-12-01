@@ -46,7 +46,7 @@ export const EVENT_LANDING_CONFIG: EventLandingConfig = {
   signInButtonLabel: 'Register',
   signInInstruction:
     'Attendees: tap Register above to register your attendance and get your digital pass. Guests without a phone may check in at the Usher Desk.',
-  posterImageUrl: '/winter-village-bg.jpg',
+  posterImageUrl: '/paskong-vonotec-poster.jpg',
   sponsors: [
     {
       id: 'sponsor-1',
