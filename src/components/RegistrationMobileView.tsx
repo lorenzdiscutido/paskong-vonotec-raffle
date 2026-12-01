@@ -167,10 +167,10 @@ export const RegistrationMobileView: React.FC = () => {
   }
 
   return (
-    <div className="relative min-h-screen w-full overflow-x-hidden touch-pan-y bg-slate-950 text-slate-100 flex flex-col items-center justify-center px-6 sm:px-10 py-10 sm:py-14">
+    <div className="relative min-h-dvh w-full overflow-x-hidden bg-slate-950 text-slate-100 flex flex-col items-center justify-start sm:justify-center px-4 sm:px-10 py-6 sm:py-14">
       <AnimatedWinterBackdrop theme="christmas" />
 
-      <div className="relative z-10 w-full max-w-5xl space-y-8">
+      <div className="relative z-10 w-full max-w-5xl min-w-0 space-y-6 sm:space-y-8">
         <div className="flex justify-start">
           <button
             type="button"
@@ -189,7 +189,7 @@ export const RegistrationMobileView: React.FC = () => {
           </div>
 
           {/* Right Side: Header + Registration Form / Party Pass */}
-          <div className="lg:col-span-7 w-full max-w-md mx-auto lg:max-w-none space-y-6">
+          <div className="lg:col-span-7 w-full min-w-0 max-w-md mx-auto lg:max-w-none space-y-6">
             {/* Header */}
             <div className="text-center space-y-2.5">
           <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-slate-900/85 border border-amber-300/35 shadow-lg backdrop-blur-md">
@@ -204,7 +204,7 @@ export const RegistrationMobileView: React.FC = () => {
               Paskong Vonotec 2026
             </span>
           </div>
-          <h1 className="font-display text-3xl font-bold text-white tracking-wide">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-wide">
             Christmas Party Check-In
           </h1>
           <p className="text-xs text-slate-300 tracking-wide">
@@ -315,7 +315,7 @@ export const RegistrationMobileView: React.FC = () => {
           /* Registration Form */
           <form
             onSubmit={handleSubmit}
-            className="rounded-2xl border border-slate-700/80 bg-slate-900/90 p-7 sm:p-8 shadow-2xl backdrop-blur-xl space-y-5"
+            className="rounded-2xl border border-slate-700/80 bg-slate-900/90 p-5 sm:p-8 shadow-2xl backdrop-blur-xl space-y-5"
           >
             <div className="space-y-2">
               <label

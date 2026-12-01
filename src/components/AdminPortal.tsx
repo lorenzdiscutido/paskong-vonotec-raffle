@@ -32,7 +32,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ renderStage }) => {
   ];
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-slate-950 text-slate-100">
+    <div className="h-dvh w-full flex flex-col overflow-hidden bg-slate-950 text-slate-100">
       {/* Unified Organizer Navigation Bar */}
       <nav className="relative z-40 shrink-0 border-b border-slate-800/90 bg-slate-900/95 backdrop-blur-md px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
@@ -108,7 +108,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ renderStage }) => {
         {renderStage()}
       </div>
       {activeTab !== 'stage' && (
-        <div className="relative flex-1 min-h-0 overflow-y-auto flex flex-col">
+        <div className="relative flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden flex flex-col">
           {activeTab === 'attendees' && <RegistrationKioskView embedded />}
           {activeTab === 'scanner' && <GateScannerView embedded />}
           {activeTab === 'remote' && <HostControllerView embedded />}

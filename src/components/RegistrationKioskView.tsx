@@ -161,8 +161,8 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
 
   return (
     <div
-      className={`relative w-full touch-pan-y bg-slate-950 text-slate-100 flex flex-col ${
-        embedded ? 'min-h-full flex-1' : 'min-h-screen'
+      className={`relative w-full min-w-0 bg-slate-950 text-slate-100 flex flex-col ${
+        embedded ? 'min-h-full flex-1' : 'min-h-dvh'
       }`}
     >
       {!embedded && <AnimatedWinterBackdrop theme="christmas" />}
@@ -390,7 +390,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
         </section>
 
         {/* Right: Live Attendee List */}
-        <section className="lg:col-span-7 flex flex-col rounded-2xl border border-slate-700/80 bg-slate-900/90 p-5 shadow-xl backdrop-blur-xl">
+        <section className="lg:col-span-7 min-w-0 flex flex-col rounded-2xl border border-slate-700/80 bg-slate-900/90 p-4 sm:p-5 shadow-xl backdrop-blur-xl">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3 mb-4">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-base font-bold text-white">

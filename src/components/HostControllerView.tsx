@@ -270,8 +270,8 @@ export const HostControllerView: React.FC<HostControllerViewProps> = ({ embedded
 
   return (
     <div
-      className={`w-full overflow-y-auto touch-pan-y bg-[#0a1020] text-slate-100 p-4 sm:p-6 space-y-5 ${
-        embedded ? 'min-h-full flex-1' : 'min-h-screen'
+      className={`w-full min-w-0 overflow-y-auto bg-[#0a1020] text-slate-100 p-3.5 sm:p-6 space-y-5 ${
+        embedded ? 'min-h-full flex-1' : 'min-h-dvh'
       }`}
     >
       {!embedded && (

@@ -53,7 +53,7 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
   ];
 
   return (
-    <div className="relative min-h-screen w-full overflow-x-hidden touch-pan-y bg-slate-950 text-slate-100 flex flex-col justify-between">
+    <div className="relative min-h-dvh w-full overflow-x-hidden bg-slate-950 text-slate-100 flex flex-col justify-between">
       <AnimatedWinterBackdrop theme="christmas" />
 
       {/* Top Festive Diagonal Stripe */}
@@ -66,7 +66,7 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
       />
 
       {/* Header Bar */}
-      <header className="relative z-10 max-w-6xl mx-auto w-full px-6 sm:px-10 pt-7 pb-3 flex items-center gap-3.5">
+      <header className="relative z-10 max-w-6xl mx-auto w-full px-4 sm:px-10 pt-6 pb-3 flex items-center gap-3.5">
         <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-white/95 shadow-sm shrink-0">
           <img
             src={cfg.logoUrl}
@@ -86,15 +86,15 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
       </header>
 
       {/* Main 2-Column Hero */}
-      <main className="relative z-10 max-w-6xl mx-auto w-full px-6 sm:px-10 py-12 sm:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-center">
+      <main className="relative z-10 max-w-6xl mx-auto w-full px-4 sm:px-10 py-8 sm:py-16 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-16 items-center">
         {/* Left Column */}
-        <div className="lg:col-span-7 space-y-6">
+        <div className="lg:col-span-7 min-w-0 space-y-6">
           <div className="inline-flex items-center gap-2 text-xs font-bold tracking-[0.16em] uppercase text-amber-300">
             <span className="w-2 h-2 rounded-full bg-amber-400" />
             <span>{cfg.tagline}</span>
           </div>
 
-          <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-black tracking-tight leading-[1.04] text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)]">
+          <h1 className="font-display text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight leading-[1.06] text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)]">
             {cfg.eventTitlePrimary}{' '}
             <span className="text-amber-300 block sm:inline">{cfg.eventTitleAccent}</span>
           </h1>

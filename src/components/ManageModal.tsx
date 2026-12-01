@@ -406,7 +406,7 @@ export const ManageModal: React.FC<ManageModalProps> = ({
       )}
 
       {/* Navigation Tabs */}
-      <div className="flex flex-wrap gap-2 px-6 py-3 bg-[#0a1020] border-b border-slate-800">
+      <div className="flex flex-wrap gap-2 px-4 sm:px-6 py-3 bg-[#0a1020] border-b border-slate-800">
         {[
           {
             id: 'participants',
@@ -441,7 +441,7 @@ export const ManageModal: React.FC<ManageModalProps> = ({
       </div>
 
       {/* Body Content */}
-      <div className="flex-1 overflow-y-auto p-6 space-y-6">
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
         {/* TAB 1: RAPPELLERS (BULK PASTE + MANUAL + CSV + PAGINATED LIST) */}
         {activeTab === 'participants' && (
           <div className="space-y-6">
@@ -721,13 +721,13 @@ export const ManageModal: React.FC<ManageModalProps> = ({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden max-h-80 overflow-y-auto">
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 overflow-x-auto overflow-y-auto max-h-80">
                 {filteredParticipants.length === 0 ? (
                   <div className="p-8 text-center text-slate-300 text-sm">
                     No rappellers found. Paste names or upload a CSV file above.
                   </div>
                 ) : (
-                  <table className="w-full text-left text-sm">
+                  <table className="w-full min-w-[540px] text-left text-sm">
                     <thead className="bg-slate-900 text-xs uppercase text-slate-300 sticky top-0 z-10">
                       <tr>
                         <th className="py-2.5 px-4">Rappeller</th>
@@ -964,13 +964,13 @@ export const ManageModal: React.FC<ManageModalProps> = ({
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden max-h-96 overflow-y-auto">
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 overflow-x-auto overflow-y-auto max-h-96">
               {history.length === 0 ? (
                 <div className="p-10 text-center text-slate-300 text-sm">
                   No races completed yet. Start a <strong>Rappelling Race</strong> to pick winners!
                 </div>
               ) : (
-                <table className="w-full text-left text-sm">
+                <table className="w-full min-w-[600px] text-left text-sm">
                   <thead className="bg-slate-900 text-xs uppercase text-slate-300 sticky top-0">
                     <tr>
                       <th className="py-2.5 px-4">Rank</th>

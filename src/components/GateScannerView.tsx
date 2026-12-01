@@ -224,8 +224,8 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
 
   return (
     <div
-      className={`relative w-full overflow-x-hidden touch-pan-y bg-slate-950 text-slate-100 flex flex-col ${
-        embedded ? 'min-h-full flex-1' : 'min-h-screen'
+      className={`relative w-full min-w-0 overflow-x-hidden bg-slate-950 text-slate-100 flex flex-col ${
+        embedded ? 'min-h-full flex-1' : 'min-h-dvh'
       }`}
     >
       {!embedded && <AnimatedWinterBackdrop theme="christmas" />}
@@ -309,7 +309,7 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
 
       <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Live Camera QR Scanner + Result Feedback */}
-        <section className="lg:col-span-5 space-y-4">
+        <section className="lg:col-span-5 min-w-0 space-y-4">
           <div className="rounded-2xl border border-slate-700/80 bg-slate-900/90 p-5 shadow-xl backdrop-blur-xl space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div className="text-xs font-semibold text-slate-300">
