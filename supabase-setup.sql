@@ -133,6 +133,8 @@ declare
   v_email text := nullif(lower(trim(coalesce(p_email, ''))), '');
   v_phone text := nullif(trim(regexp_replace(coalesce(p_contact_number, ''), '\s+', ' ', 'g')), '');
   v_phone_digits text := regexp_replace(coalesce(v_phone, ''), '\D', '', 'g');
+  v_phone_core text;
+  v_email_domain text;
   v_device text := nullif(trim(coalesce(p_device_id, '')), '');
 begin
   select coalesce(
@@ -148,7 +150,34 @@ begin
     raise exception 'INVALID_NAME' using errcode = 'P0001';
   end if;
 
-  if v_email is null and char_length(v_phone_digits) < 7 then
+  if v_email is not null then
+    if v_email !~ '^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$' then
+      raise exception 'INVALID_EMAIL' using errcode = 'P0001';
+    end if;
+    v_email_domain := split_part(v_email, '@', 2);
+    if v_email_domain in ('example.com', 'example.org', 'example.net', 'test.com', 'fake.com', 'mailinator.com', 'tempmail.com', 'yopmail.com', 'guerrillamail.com') then
+      raise exception 'INVALID_EMAIL' using errcode = 'P0001';
+    end if;
+  end if;
+
+  if v_phone is not null then
+    if v_phone_digits ~ '^09\d{9}$' then
+      v_phone_core := substring(v_phone_digits from 2);
+    elsif v_phone_digits ~ '^639\d{9}$' then
+      v_phone_core := substring(v_phone_digits from 3);
+    elsif v_phone_digits ~ '^9\d{9}$' then
+      v_phone_core := v_phone_digits;
+    else
+      raise exception 'INVALID_PHONE' using errcode = 'P0001';
+    end if;
+
+    if v_phone_core ~ '^9(\d)\1{8}$'
+       or v_phone_core in ('9123456789', '9987654321', '9876543210') then
+      raise exception 'INVALID_PHONE' using errcode = 'P0001';
+    end if;
+  end if;
+
+  if v_email is null and v_phone is null then
     raise exception 'CONTACT_REQUIRED' using errcode = 'P0001';
   end if;
 

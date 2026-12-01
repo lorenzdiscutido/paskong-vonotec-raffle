@@ -3,6 +3,8 @@ import { Participant } from '../../types/raffle';
 import {
   RegistrationRecord,
   findSuspiciousDuplicateIds,
+  isValidEmail,
+  isValidMobileNumber,
   mergeRegistrationsIntoParticipants,
   normalizeEmail,
   normalizeNameKey,
@@ -88,6 +90,19 @@ describe('registrationService', () => {
   it('normalizes emails and phone digits consistently', () => {
     expect(normalizeEmail('  Juan.Cruz@Example.COM  ')).toBe('juan.cruz@example.com');
     expect(normalizePhoneDigits('+63 (917) 123-4567')).toBe('639171234567');
+  });
+
+  it('rejects fake or malformed mobile numbers and disposable emails while accepting valid ones', () => {
+    expect(isValidMobileNumber('12345678')).toBe(false);
+    expect(isValidMobileNumber('09123456789')).toBe(false);
+    expect(isValidMobileNumber('09000000000')).toBe(false);
+    expect(isValidMobileNumber('0917 123 4567')).toBe(true);
+    expect(isValidMobileNumber('+63 917 123 4567')).toBe(true);
+
+    expect(isValidEmail('not-an-email')).toBe(false);
+    expect(isValidEmail('fake@example.com')).toBe(false);
+    expect(isValidEmail('spam@mailinator.com')).toBe(false);
+    expect(isValidEmail('juan.delacruz@vonotec.com')).toBe(true);
   });
 
   it('flags suspicious duplicates by phone tail, email alias, or similar name while ignoring distinct guests', () => {

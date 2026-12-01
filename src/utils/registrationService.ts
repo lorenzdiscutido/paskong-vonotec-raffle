@@ -28,7 +28,18 @@ export interface RegisterAttendeeResult {
 }
 
 const DEVICE_ID_STORAGE_KEY = 'vonotec_device_id_v1';
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_REGEX = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
+const BLOCKED_EMAIL_DOMAINS = new Set([
+  'example.com',
+  'example.org',
+  'example.net',
+  'test.com',
+  'fake.com',
+  'mailinator.com',
+  'tempmail.com',
+  'yopmail.com',
+  'guerrillamail.com',
+]);
 
 export function getKioskPin(): string {
   const raw = import.meta.env.VITE_KIOSK_PIN;
@@ -45,6 +56,29 @@ export function normalizeEmail(email: string): string {
 
 export function normalizePhoneDigits(phone: string): string {
   return phone.replace(/\D/g, '');
+}
+
+export function isValidEmail(email: string): boolean {
+  const clean = normalizeEmail(email);
+  if (!EMAIL_REGEX.test(clean)) return false;
+  const domain = clean.split('@')[1] ?? '';
+  return !BLOCKED_EMAIL_DOMAINS.has(domain);
+}
+
+export function isValidMobileNumber(phone: string): boolean {
+  const digits = normalizePhoneDigits(phone);
+  let core: string | null = null;
+  if (/^09\d{9}$/.test(digits)) {
+    core = digits.slice(1);
+  } else if (/^639\d{9}$/.test(digits)) {
+    core = digits.slice(2);
+  } else if (/^9\d{9}$/.test(digits)) {
+    core = digits;
+  }
+  if (!core) return false;
+  if (/^9(\d)\1{8}$/.test(core)) return false;
+  if (core === '9123456789' || core === '9987654321' || core === '9876543210') return false;
+  return true;
 }
 
 export function getOrCreateDeviceId(): string {
@@ -83,21 +117,26 @@ export async function registerAttendee(
   const contactRaw = input.contactNumber?.trim().replace(/\s+/g, ' ') ?? '';
   const email = emailRaw ? normalizeEmail(emailRaw) : null;
   const contactNumber = contactRaw || null;
-  const phoneDigits = normalizePhoneDigits(contactRaw);
 
   if (fullName.length < 2) {
     return { ok: false, error: 'Please enter your full name (at least 2 characters).' };
   }
 
-  if (email && !EMAIL_REGEX.test(email)) {
-    return { ok: false, error: 'Please enter a valid email address.' };
+  if (email && !isValidEmail(email)) {
+    return {
+      ok: false,
+      error: 'Please enter a valid email address (test/disposable domains are not allowed).',
+    };
   }
 
-  if (contactNumber && phoneDigits.length < 7) {
-    return { ok: false, error: 'Please enter a valid mobile number (at least 7 digits).' };
+  if (contactNumber && !isValidMobileNumber(contactNumber)) {
+    return {
+      ok: false,
+      error: 'Please enter a valid PH mobile number (e.g. 0917 123 4567 or +63 917 123 4567).',
+    };
   }
 
-  if (input.source === 'mobile' && !email && phoneDigits.length < 7) {
+  if (input.source === 'mobile' && !email && !contactNumber) {
     return {
       ok: false,
       error: 'Please provide your email address or mobile number (at least one is required).',
@@ -154,6 +193,19 @@ export async function registerAttendee(
       return {
         ok: false,
         error: 'Please enter your full name (at least 2 characters).',
+      };
+    }
+    if (msgUpper.includes('INVALID_EMAIL')) {
+      return {
+        ok: false,
+        error: 'Please enter a valid email address (test/disposable domains are not allowed).',
+      };
+    }
+    if (msgUpper.includes('INVALID_PHONE')) {
+      return {
+        ok: false,
+        error:
+          'Please enter a valid PH mobile number (e.g. 0917 123 4567 or +63 917 123 4567).',
       };
     }
     if (error.code === '23505') {
