@@ -26,6 +26,7 @@ import { ClimbDurationInput } from './components/ClimbDurationInput';
 import { RegistrationMobileView } from './components/RegistrationMobileView';
 import { RegistrationKioskView } from './components/RegistrationKioskView';
 import { GateScannerView } from './components/GateScannerView';
+import { AdminPortal } from './components/AdminPortal';
 import { AdminAuthGate } from './components/AdminAuthGate';
 import { isSupabaseConfigured } from './utils/supabaseClient';
 import {
@@ -99,10 +100,10 @@ export function App() {
   if (viewMode === 'admin' || viewMode === 'stage') {
     return (
       <AdminAuthGate
-        title="Paskong Vonotec Stage"
-        subtitle="Sign in with your organizer account to run the live raffle stage."
+        title="Paskong Vonotec Organizer Portal"
+        subtitle="Sign in with your organizer account to manage check-ins, scan passes, and run the raffle stage."
       >
-        <MainStageApp isProjector={false} />
+        <AdminPortal renderStage={() => <MainStageApp isProjector={false} embeddedInPortal />} />
       </AdminAuthGate>
     );
   }
@@ -110,10 +111,23 @@ export function App() {
   return <RegistrationMobileView />;
 }
 
-function MainStageApp({ isProjector }: { isProjector: boolean }) {
-  const [participants, setParticipants] = useState<Participant[]>(() =>
-    loadFromStorage(STORAGE_KEYS.participants, DEFAULT_PARTICIPANTS)
-  );
+const DEFAULT_DEMO_IDS = new Set(DEFAULT_PARTICIPANTS.map((p) => p.id));
+
+function MainStageApp({
+  isProjector,
+  embeddedInPortal = false,
+}: {
+  isProjector: boolean;
+  embeddedInPortal?: boolean;
+}) {
+  const [participants, setParticipants] = useState<Participant[]>(() => {
+    const fallback = isSupabaseConfigured() ? [] : DEFAULT_PARTICIPANTS;
+    const loaded = loadFromStorage(STORAGE_KEYS.participants, fallback);
+    if (isSupabaseConfigured() && loaded.length > 0 && loaded.every((p) => DEFAULT_DEMO_IDS.has(p.id))) {
+      return [];
+    }
+    return loaded;
+  });
   const [history, setHistory] = useState<PullResult[]>(() =>
     loadFromStorage(STORAGE_KEYS.history, [])
   );
@@ -211,11 +225,12 @@ function MainStageApp({ isProjector }: { isProjector: boolean }) {
     const syncCloud = async () => {
       const { records, error } = await fetchRegistrations();
       if (cancelled || error) return;
+      const verifiedOnly = settings.rafflePoolMode !== 'all_registered';
       setParticipants((prev) => {
         const { merged, addedCount, removedCount } = mergeRegistrationsIntoParticipants(
           prev,
           records,
-          { verifiedOnly: true }
+          { verifiedOnly }
         );
         return addedCount > 0 || removedCount > 0 ? merged : prev;
       });
@@ -234,7 +249,7 @@ function MainStageApp({ isProjector }: { isProjector: boolean }) {
       unsubscribe();
       window.clearInterval(pollTimer);
     };
-  }, [stage]);
+  }, [stage, settings.rafflePoolMode]);
 
   const eligibleParticipants = useMemo(
     () => participants.filter((p) => p.active && p.weight > 0),
@@ -652,7 +667,11 @@ function MainStageApp({ isProjector }: { isProjector: boolean }) {
   );
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden select-none">
+    <div
+      className={`relative overflow-hidden select-none ${
+        embeddedInPortal ? 'w-full h-full' : 'w-screen h-screen'
+      }`}
+    >
       {/* 1. Live 100-Story Skyscraper & Rappelling Race Canvas */}
       <SummitRaceCanvas
         theme={settings.theme}

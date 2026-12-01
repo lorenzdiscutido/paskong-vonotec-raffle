@@ -28,6 +28,7 @@ export const DEFAULT_SETTINGS: RaffleSettings = {
   raceDurationSeconds: 20,
   soundEnabled: true,
   currentRoundLabel: '',
+  rafflePoolMode: 'verified_only',
 };
 
 export const THEME_CONFIG: Record<

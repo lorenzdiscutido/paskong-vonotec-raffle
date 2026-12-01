@@ -1344,16 +1344,17 @@ export const ManageModal: React.FC<ManageModalProps> = ({
                             setCloudSyncFeedback(`Sync error: ${error}`);
                             return;
                           }
+                          const verifiedOnly = settings.rafflePoolMode !== 'all_registered';
                           const { addedCount, removedCount } = mergeRegistrationsIntoParticipants(
                             participants,
                             records,
-                            { verifiedOnly: true }
+                            { verifiedOnly }
                           );
                           if (addedCount > 0 || removedCount > 0) {
                             setParticipants(
                               (prev) =>
                                 mergeRegistrationsIntoParticipants(prev, records, {
-                                  verifiedOnly: true,
+                                  verifiedOnly,
                                 }).merged
                             );
                           }
@@ -1363,13 +1364,39 @@ export const ManageModal: React.FC<ManageModalProps> = ({
                           setCloudSyncFeedback(
                             addedCount > 0 || removedCount > 0
                               ? `Synced (+${addedCount} added, -${removedCount} removed · ${verifiedCount}/${records.length} door-verified).`
-                              : `All ${verifiedCount} door-verified guest(s) (${records.length} registered) are in the pool.`
+                              : `Pool up to date (${verifiedOnly ? `${verifiedCount} door-verified` : `${records.length} registered`}).`
                           );
                         }}
                         className="px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncing ? 'animate-spin' : ''}`} />
                         Sync Now
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onPlayClick();
+                          const nextMode =
+                            settings.rafflePoolMode === 'all_registered'
+                              ? 'verified_only'
+                              : 'all_registered';
+                          setSettings((s) => ({ ...s, rafflePoolMode: nextMode }));
+                          setCloudSyncFeedback(
+                            nextMode === 'verified_only'
+                              ? 'Raffle pool set to Door-Verified Only.'
+                              : 'Raffle pool set to All Registered guests.'
+                          );
+                        }}
+                        className={`px-3 py-2 rounded-lg border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+                          settings.rafflePoolMode === 'all_registered'
+                            ? 'bg-sky-500/20 border-sky-400/40 text-sky-200'
+                            : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {settings.rafflePoolMode === 'all_registered'
+                          ? 'Pool: All Registered'
+                          : 'Pool: Door-Verified Only'}
                       </button>
                       <button
                         type="button"
@@ -1383,12 +1410,13 @@ export const ManageModal: React.FC<ManageModalProps> = ({
                             setCloudSyncFeedback(`Sync error: ${error}`);
                             return;
                           }
+                          const verifiedOnly = settings.rafflePoolMode !== 'all_registered';
                           const onlyCloud = mergeRegistrationsIntoParticipants([], records, {
-                            verifiedOnly: true,
+                            verifiedOnly,
                           }).merged;
                           setParticipants(onlyCloud);
                           setCloudSyncFeedback(
-                            `Loaded ${onlyCloud.length} door-verified guest(s) only (demo roster cleared).`
+                            `Loaded ${onlyCloud.length} ${verifiedOnly ? 'door-verified' : 'registered'} guest(s) only (demo roster cleared).`
                           );
                         }}
                         className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-emerald-500/40 text-emerald-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50"

@@ -29,7 +29,13 @@ import {
   subscribeToRegistrations,
 } from '../utils/registrationService';
 
-export const RegistrationKioskView: React.FC = () => {
+interface RegistrationKioskViewProps {
+  embedded?: boolean;
+}
+
+export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
+  embedded = false,
+}) => {
   const [records, setRecords] = useState<RegistrationRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -154,88 +160,129 @@ export const RegistrationKioskView: React.FC = () => {
   }, [records, searchQuery, showFlaggedOnly, suspiciousMap]);
 
   return (
-    <div className="relative min-h-screen w-full touch-pan-y bg-slate-950 text-slate-100 flex flex-col">
-      <AnimatedWinterBackdrop theme="christmas" />
+    <div
+      className={`relative w-full touch-pan-y bg-slate-950 text-slate-100 flex flex-col ${
+        embedded ? 'min-h-full flex-1' : 'min-h-screen'
+      }`}
+    >
+      {!embedded && <AnimatedWinterBackdrop theme="christmas" />}
 
       {/* Header */}
-      <header className="relative z-10 border-b border-slate-800/80 bg-slate-900/80 backdrop-blur-md px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-white/95 shadow-sm">
-            <img
-              src="/vonotec-logo.png"
-              alt="Vonotec"
-              className="h-5 w-auto object-contain"
-            />
-          </span>
-          <div>
-            <h1 className="font-display text-lg font-bold text-white leading-tight">
-              Christmas Party Usher Kiosk
-            </h1>
-            <p className="text-[11px] text-slate-400">
-              Paskong Vonotec check-in desk for walk-in &amp; phone-less guests
-            </p>
+      {!embedded && (
+        <header className="relative z-10 border-b border-slate-800/80 bg-slate-900/80 backdrop-blur-md px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-white/95 shadow-sm">
+              <img
+                src="/vonotec-logo.png"
+                alt="Vonotec"
+                className="h-5 w-auto object-contain"
+              />
+            </span>
+            <div>
+              <h1 className="font-display text-lg font-bold text-white leading-tight">
+                Christmas Party Usher Kiosk
+              </h1>
+              <p className="text-[11px] text-slate-400">
+                Paskong Vonotec check-in desk for walk-in &amp; phone-less guests
+              </p>
+            </div>
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {supabaseReady && (
-            <button
-              type="button"
-              disabled={togglingOpen}
-              onClick={handleToggleRegistrationOpen}
-              className={`px-3 py-1.5 rounded-full border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50 ${
-                registrationOpen
-                  ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/40 text-emerald-200'
-                  : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
-              }`}
-              title={
-                registrationOpen
-                  ? 'Public mobile check-in is OPEN — click to pause'
-                  : 'Public mobile check-in is PAUSED — click to reopen'
-              }
+          <div className="flex flex-wrap items-center gap-2.5">
+            {supabaseReady && (
+              <button
+                type="button"
+                disabled={togglingOpen}
+                onClick={handleToggleRegistrationOpen}
+                className={`px-3 py-1.5 rounded-full border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50 ${
+                  registrationOpen
+                    ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/40 text-emerald-200'
+                    : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
+                }`}
+                title={
+                  registrationOpen
+                    ? 'Public mobile check-in is OPEN — click to pause'
+                    : 'Public mobile check-in is PAUSED — click to reopen'
+                }
+              >
+                {registrationOpen ? (
+                  <>
+                    <PauseCircle className="w-3.5 h-3.5" />
+                    <span>Registration Open</span>
+                  </>
+                ) : (
+                  <>
+                    <PlayCircle className="w-3.5 h-3.5" />
+                    <span>Registration Paused</span>
+                  </>
+                )}
+              </button>
+            )}
+            <div className="px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-xs font-bold text-emerald-200 flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5" />
+              <span>{records.length} Registered</span>
+            </div>
+            <a
+              href="?view=scanner"
+              className="px-3 py-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-xs font-semibold text-emerald-200 flex items-center gap-1.5 transition"
             >
-              {registrationOpen ? (
-                <>
-                  <PauseCircle className="w-3.5 h-3.5" />
-                  <span>Registration Open</span>
-                </>
-              ) : (
-                <>
-                  <PlayCircle className="w-3.5 h-3.5" />
-                  <span>Registration Paused</span>
-                </>
-              )}
-            </button>
-          )}
-          <div className="px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-xs font-bold text-emerald-200 flex items-center gap-1.5">
-            <Users className="w-3.5 h-3.5" />
-            <span>{records.length} Registered</span>
+              <span>Gate Scanner</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <a
+              href="?view=admin"
+              className="px-3 py-1.5 rounded-full bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-xs font-semibold text-sky-200 flex items-center gap-1.5 transition"
+            >
+              <span>Organizer Portal</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            {supabaseReady && (
+              <button
+                type="button"
+                onClick={() => void signOutAdmin()}
+                className="px-3 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" /> Sign Out
+              </button>
+            )}
           </div>
-          <a
-            href="?view=scanner"
-            className="px-3 py-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-xs font-semibold text-emerald-200 flex items-center gap-1.5 transition"
+        </header>
+      )}
+
+      {embedded && supabaseReady && (
+        <div className="relative z-10 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <span className="px-3 py-1.5 rounded-full bg-slate-900 border border-slate-700 font-bold text-slate-200">
+              {records.length} Total Registered
+            </span>
+            <span className="px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 font-bold text-emerald-200">
+              {records.filter((r) => Boolean(r.door_checked_in_at)).length} Door Verified
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={togglingOpen}
+            onClick={handleToggleRegistrationOpen}
+            className={`px-3.5 py-1.5 rounded-full border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50 ${
+              registrationOpen
+                ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/40 text-emerald-200'
+                : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
+            }`}
           >
-            <span>Gate Scanner</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
-          <a
-            href="?view=admin"
-            className="px-3 py-1.5 rounded-full bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-xs font-semibold text-sky-200 flex items-center gap-1.5 transition"
-          >
-            <span>Open Stage</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
-          {supabaseReady && (
-            <button
-              type="button"
-              onClick={() => void signOutAdmin()}
-              className="px-3 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" /> Sign Out
-            </button>
-          )}
+            {registrationOpen ? (
+              <>
+                <PauseCircle className="w-3.5 h-3.5" />
+                <span>Public Registration: Open (Click to Pause)</span>
+              </>
+            ) : (
+              <>
+                <PlayCircle className="w-3.5 h-3.5" />
+                <span>Public Registration: Paused (Click to Reopen)</span>
+              </>
+            )}
+          </button>
         </div>
-      </header>
+      )}
 
       <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
         {!supabaseReady && (

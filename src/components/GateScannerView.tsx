@@ -31,7 +31,11 @@ import { wishSound } from '../utils/soundEngine';
 
 const SCANNER_REGION_ID = 'vonotec-qr-reader';
 
-export const GateScannerView: React.FC = () => {
+interface GateScannerViewProps {
+  embedded?: boolean;
+}
+
+export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = false }) => {
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<GateCheckInResult | null>(null);
@@ -190,27 +194,75 @@ export const GateScannerView: React.FC = () => {
   );
 
   return (
-    <div className="relative min-h-screen w-full overflow-x-hidden touch-pan-y bg-slate-950 text-slate-100 flex flex-col">
-      <AnimatedWinterBackdrop theme="christmas" />
+    <div
+      className={`relative w-full overflow-x-hidden touch-pan-y bg-slate-950 text-slate-100 flex flex-col ${
+        embedded ? 'min-h-full flex-1' : 'min-h-screen'
+      }`}
+    >
+      {!embedded && <AnimatedWinterBackdrop theme="christmas" />}
 
-      <header className="relative z-10 border-b border-slate-800/80 bg-slate-900/85 backdrop-blur-md px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-white/95 shadow-sm">
-            <img src="/vonotec-logo.png" alt="Vonotec" className="h-5 w-auto object-contain" />
-          </span>
-          <div>
-            <h1 className="font-display text-lg font-bold text-white leading-tight">
-              Door QR Gate Scanner
-            </h1>
-            <p className="text-[11px] text-slate-400">
-              Scan guest QR passes to verify attendance &amp; unlock raffle entry
-            </p>
+      {!embedded && (
+        <header className="relative z-10 border-b border-slate-800/80 bg-slate-900/85 backdrop-blur-md px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-white/95 shadow-sm">
+              <img src="/vonotec-logo.png" alt="Vonotec" className="h-5 w-auto object-contain" />
+            </span>
+            <div>
+              <h1 className="font-display text-lg font-bold text-white leading-tight">
+                Door QR Gate Scanner
+              </h1>
+              <p className="text-[11px] text-slate-400">
+                Scan guest QR passes to verify attendance &amp; unlock raffle entry
+              </p>
+            </div>
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-xs font-bold text-emerald-200">
+              {doorVerifiedTotal} / {records.length} At Door
+            </div>
+            {queueCount > 0 && (
+              <button
+                type="button"
+                disabled={syncingQueue}
+                onClick={() => void handleFlushQueue()}
+                className="px-3 py-1.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-xs font-bold text-sky-200 flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingQueue ? 'animate-spin' : ''}`} />
+                Offline · {queueCount} Queued
+              </button>
+            )}
+            <a
+              href="?view=kiosk"
+              className="px-3 py-1.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-xs font-semibold text-amber-200 flex items-center gap-1.5 transition"
+            >
+              <span>Usher Kiosk</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <a
+              href="?view=admin"
+              className="px-3 py-1.5 rounded-full bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-xs font-semibold text-sky-200 flex items-center gap-1.5 transition"
+            >
+              <span>Organizer Portal</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            {supabaseReady && (
+              <button
+                type="button"
+                onClick={() => void signOutAdmin()}
+                className="px-3 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" /> Sign Out
+              </button>
+            )}
+          </div>
+        </header>
+      )}
+
+      {embedded && (
+        <div className="relative z-10 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4 flex flex-wrap items-center justify-between gap-2">
           <div className="px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-xs font-bold text-emerald-200">
-            {doorVerifiedTotal} / {records.length} At Door
+            {doorVerifiedTotal} / {records.length} Verified at Door
           </div>
           {queueCount > 0 && (
             <button
@@ -220,34 +272,11 @@ export const GateScannerView: React.FC = () => {
               className="px-3 py-1.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-xs font-bold text-sky-200 flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${syncingQueue ? 'animate-spin' : ''}`} />
-              Offline · {queueCount} Queued
-            </button>
-          )}
-          <a
-            href="?view=kiosk"
-            className="px-3 py-1.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-xs font-semibold text-amber-200 flex items-center gap-1.5 transition"
-          >
-            <span>Usher Kiosk</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
-          <a
-            href="?view=admin"
-            className="px-3 py-1.5 rounded-full bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-xs font-semibold text-sky-200 flex items-center gap-1.5 transition"
-          >
-            <span>Open Stage</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
-          {supabaseReady && (
-            <button
-              type="button"
-              onClick={() => void signOutAdmin()}
-              className="px-3 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" /> Sign Out
+              Offline · {queueCount} Queued (Sync Now)
             </button>
           )}
         </div>
-      </header>
+      )}
 
       <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Live Camera QR Scanner + Result Feedback */}

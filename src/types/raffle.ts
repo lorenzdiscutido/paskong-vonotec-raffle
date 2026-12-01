@@ -19,6 +19,8 @@ export interface PullResult {
   roundLabel?: string;
 }
 
+export type RafflePoolMode = 'verified_only' | 'all_registered';
+
 export interface RaffleSettings {
   eventTitle: string;
   eventSubtitle: string;
@@ -28,6 +30,7 @@ export interface RaffleSettings {
   raceDurationSeconds: number; // 5 to 300: target climb duration to 100F rooftop
   soundEnabled: boolean;
   currentRoundLabel: string;
+  rafflePoolMode?: RafflePoolMode;
 }
 
 export type WishStage = 'idle' | 'racing' | 'reveal_single' | 'summary_multi';
