@@ -129,8 +129,8 @@ export async function downloadPartyPassPng(pass: RegistrationRecord): Promise<vo
   ctx.font = '13px sans-serif';
   ctx.fillText('Standing Tall Together: A Christmas of Gratitude', W / 2, pillY + 140);
 
-  // Guest Name & Contact
-  const infoY = pillY + 188;
+  // Guest Name, Contact & Seating Assignment
+  const infoY = pillY + 178;
   ctx.fillStyle = '#fde68a';
   ctx.font = 'bold 26px Georgia, serif';
   ctx.fillText(pass.full_name, W / 2, infoY, cardW - 48);
@@ -138,12 +138,35 @@ export async function downloadPartyPassPng(pass: RegistrationRecord): Promise<vo
   const contactLine = [pass.email, pass.contact_number].filter(Boolean).join('  •  ');
   if (contactLine) {
     ctx.fillStyle = '#cbd5e1';
-    ctx.font = '14px sans-serif';
-    ctx.fillText(contactLine, W / 2, infoY + 28, cardW - 48);
+    ctx.font = '13px sans-serif';
+    ctx.fillText(contactLine, W / 2, infoY + 25, cardW - 48);
+  }
+
+  const seatParts: string[] = [];
+  if (pass.table_number != null) seatParts.push(`TABLE ${pass.table_number}`);
+  if (pass.seat_number != null) seatParts.push(`SEAT ${pass.seat_number}`);
+  if (pass.project_name) seatParts.push(pass.project_name);
+
+  if (seatParts.length > 0) {
+    const seatLabel = seatParts.join('  •  ');
+    const seatPillW = Math.min(cardW - 48, Math.max(220, seatLabel.length * 8.5 + 32));
+    const seatPillY = infoY + 40;
+    ctx.save();
+    drawRoundedRect(ctx, W / 2 - seatPillW / 2, seatPillY, seatPillW, 28, 14);
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
+    ctx.fill();
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = '#fde68a';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText(seatLabel, W / 2, seatPillY + 18, seatPillW - 20);
   }
 
   // Perforated divider
-  const divY = infoY + 62;
+  const divY = infoY + 84;
   ctx.save();
   ctx.setLineDash([7, 7]);
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';

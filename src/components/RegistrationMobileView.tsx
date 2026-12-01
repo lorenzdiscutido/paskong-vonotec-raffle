@@ -15,6 +15,7 @@ import {
 import { AnimatedWinterBackdrop } from './AnimatedWinterBackdrop';
 import { EventPosterCard } from './EventPosterCard';
 import { GuestLandingPage } from './GuestLandingPage';
+import { PROJECT_GROUPS } from '../data/eventLanding';
 import { isSupabaseConfigured } from '../utils/supabaseClient';
 import {
   RegistrationRecord,
@@ -37,6 +38,7 @@ export const RegistrationMobileView: React.FC = () => {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [contactNumber, setContactNumber] = useState('');
+  const [projectName, setProjectName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [registrationOpen, setRegistrationOpen] = useState(true);
@@ -94,7 +96,8 @@ export const RegistrationMobileView: React.FC = () => {
     let cancelled = false;
 
     const checkStatus = async () => {
-      const { exists, doorCheckedInAt } = await getGuestPassStatus(savedPass.id);
+      const { exists, doorCheckedInAt, projectName: srvProj, tableNumber, seatNumber } =
+        await getGuestPassStatus(savedPass.id);
       if (cancelled) return;
       if (!exists) {
         setSavedPass(null);
@@ -104,6 +107,27 @@ export const RegistrationMobileView: React.FC = () => {
           console.warn('[storage] Failed to remove stale guest pass:', err);
         }
         return;
+      }
+      if (srvProj !== undefined || tableNumber !== undefined || seatNumber !== undefined) {
+        setSavedPass((prev) => {
+          if (!prev) return prev;
+          const nextProj = srvProj ?? prev.project_name;
+          const nextTable = tableNumber ?? prev.table_number;
+          const nextSeat = seatNumber ?? prev.seat_number;
+          if (
+            nextProj === prev.project_name &&
+            nextTable === prev.table_number &&
+            nextSeat === prev.seat_number
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            project_name: nextProj,
+            table_number: nextTable,
+            seat_number: nextSeat,
+          };
+        });
       }
       if (doorCheckedInAt && !savedPass.door_checked_in_at) {
         setSavedPass((prev) => (prev ? { ...prev, door_checked_in_at: doorCheckedInAt } : prev));
@@ -136,6 +160,7 @@ export const RegistrationMobileView: React.FC = () => {
       fullName,
       email,
       contactNumber,
+      projectName,
       source: 'mobile',
     });
 
@@ -255,6 +280,20 @@ export const RegistrationMobileView: React.FC = () => {
               )}
             </div>
 
+            {(savedPass.table_number != null || savedPass.project_name) && (
+              <div className="rounded-xl bg-amber-400/10 border border-amber-300/35 px-4 py-2.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs">
+                {savedPass.table_number != null && (
+                  <span className="font-display font-black text-amber-200 tracking-wide">
+                    Table {savedPass.table_number}
+                    {savedPass.seat_number != null ? ` · Seat ${savedPass.seat_number}` : ''}
+                  </span>
+                )}
+                {savedPass.project_name && (
+                  <span className="text-slate-300 font-medium">{savedPass.project_name}</span>
+                )}
+              </div>
+            )}
+
             {qrDataUrl && (
               <div className="mx-auto w-fit p-3 rounded-2xl bg-white shadow-lg">
                 <img
@@ -334,6 +373,31 @@ export const RegistrationMobileView: React.FC = () => {
                 autoComplete="name"
                 className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
               />
+            </div>
+
+            <div className="space-y-2">
+              <label
+                htmlFor="guest-project"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-300"
+              >
+                Project / Group <span className="text-rose-400">*</span>
+              </label>
+              <select
+                id="guest-project"
+                required
+                value={projectName}
+                onChange={(e) => setProjectName(e.target.value)}
+                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:border-amber-400"
+              >
+                <option value="" disabled>
+                  Select your project...
+                </option>
+                {PROJECT_GROUPS.map((proj) => (
+                  <option key={proj} value={proj}>
+                    {proj}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="rounded-xl border border-slate-700/80 bg-slate-950/70 px-4 py-3 text-xs leading-relaxed text-slate-300">

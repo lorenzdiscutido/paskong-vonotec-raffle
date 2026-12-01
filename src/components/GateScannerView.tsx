@@ -389,6 +389,21 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
                       {lastResult.fullName}
                     </div>
                   )}
+                  {(lastResult.tableNumber != null || lastResult.projectName) && (
+                    <div className="mt-1 inline-flex flex-wrap items-center gap-2 px-2.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-300/40 text-xs font-bold text-amber-200">
+                      {lastResult.tableNumber != null && (
+                        <span>
+                          Table {lastResult.tableNumber}
+                          {lastResult.seatNumber != null ? ` · Seat ${lastResult.seatNumber}` : ''}
+                        </span>
+                      )}
+                      {lastResult.projectName && (
+                        <span className="font-medium text-amber-100/90">
+                          {lastResult.projectName}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {lastResult.outcome === 'already_in' && lastResult.doorCheckedInAt && (
                     <div className="text-xs opacity-80">
                       First scanned at{' '}
@@ -438,6 +453,15 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
                       <div className="text-sm font-semibold text-white truncate">
                         {rec.full_name}
                       </div>
+                      {(rec.table_number != null || rec.project_name) && (
+                        <p className="text-[11px] font-semibold text-amber-300/90 truncate">
+                          {rec.table_number != null
+                            ? `Table ${rec.table_number}${rec.seat_number != null ? ` · Seat ${rec.seat_number}` : ''}`
+                            : ''}
+                          {rec.table_number != null && rec.project_name ? ' • ' : ''}
+                          {rec.project_name ?? ''}
+                        </p>
+                      )}
                       {meta && <p className="text-xs text-slate-400 truncate">{meta}</p>}
                     </div>
 

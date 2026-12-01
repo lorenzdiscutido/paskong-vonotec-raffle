@@ -2,10 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Download,
   ExternalLink,
   LogOut,
   PauseCircle,
+  Pencil,
   PlayCircle,
   Search,
   Smartphone,
@@ -15,10 +18,13 @@ import {
   Users,
 } from 'lucide-react';
 import { AnimatedWinterBackdrop } from './AnimatedWinterBackdrop';
+import { PROJECT_GROUPS } from '../data/eventLanding';
+import { downloadTextFile } from '../utils/csv';
 import { isSupabaseConfigured } from '../utils/supabaseClient';
 import {
   RegistrationRecord,
   deleteRegistration,
+  exportRegistrationsCsv,
   fetchRegistrationOpen,
   fetchRegistrations,
   findSuspiciousDuplicateIds,
@@ -27,6 +33,7 @@ import {
   signOutAdmin,
   subscribeToRegistrationStatus,
   subscribeToRegistrations,
+  updateGuestSeating,
 } from '../utils/registrationService';
 
 interface RegistrationKioskViewProps {
@@ -43,11 +50,16 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
   const [registrationOpen, setRegistrationOpen] = useState(true);
   const [togglingOpen, setTogglingOpen] = useState(false);
   const [showFlaggedOnly, setShowFlaggedOnly] = useState(false);
+  const [tableFilter, setTableFilter] = useState<number | null>(null);
 
   // Walk-in registration form state
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [contactNumber, setContactNumber] = useState('');
+  const [projectName, setProjectName] = useState<string>('Other / Walk-in');
+  const [editingSeatingId, setEditingSeatingId] = useState<string | null>(null);
+  const [editTableNum, setEditTableNum] = useState('');
+  const [editSeatNum, setEditSeatNum] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formFeedback, setFormFeedback] = useState<{
     type: 'success' | 'error';
@@ -108,6 +120,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
       fullName,
       email,
       contactNumber,
+      projectName,
       source: 'kiosk',
     });
 
@@ -121,9 +134,16 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
       return;
     }
 
+    const seatTag =
+      res.record.table_number != null
+        ? ` (Table ${res.record.table_number}${
+            res.record.seat_number != null ? `, Seat ${res.record.seat_number}` : ''
+          } • ${res.record.project_name || projectName})`
+        : '';
+
     setFormFeedback({
       type: 'success',
-      text: `Checked in ${res.record.full_name}!`,
+      text: `Checked in ${res.record.full_name}!${seatTag}`,
     });
     setFullName('');
     setEmail('');
@@ -144,20 +164,66 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
     }
   };
 
+  const handleSaveSeating = async (rec: RegistrationRecord) => {
+    const parsedTable = editTableNum.trim() ? Number(editTableNum) : null;
+    const parsedSeat = editSeatNum.trim() ? Number(editSeatNum) : null;
+    if (
+      (parsedTable !== null && (!Number.isInteger(parsedTable) || parsedTable < 1)) ||
+      (parsedSeat !== null && (!Number.isInteger(parsedSeat) || parsedSeat < 1 || parsedSeat > 10))
+    ) {
+      setLoadError('Table must be ≥ 1 and Seat must be between 1 and 10.');
+      return;
+    }
+    const res = await updateGuestSeating(rec.id, {
+      tableNumber: parsedTable,
+      seatNumber: parsedSeat,
+    });
+    if (!res.ok) {
+      setLoadError(res.error ?? 'Failed to update seating.');
+      return;
+    }
+    setRecords((prev) =>
+      prev.map((r) =>
+        r.id === rec.id ? { ...r, table_number: parsedTable, seat_number: parsedSeat } : r
+      )
+    );
+    setEditingSeatingId(null);
+  };
+
   const suspiciousMap = useMemo(() => findSuspiciousDuplicateIds(records), [records]);
+
+  const tableSummaries = useMemo(() => {
+    const map = new Map<number, { table: number; project: string; count: number }>();
+    for (const r of records) {
+      if (r.table_number == null) continue;
+      const existing = map.get(r.table_number);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(r.table_number, {
+          table: r.table_number,
+          project: r.project_name || 'Other / Walk-in',
+          count: 1,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.table - b.table);
+  }, [records]);
 
   const filteredRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return records.filter((r) => {
       if (showFlaggedOnly && !suspiciousMap.has(r.id)) return false;
+      if (tableFilter !== null && r.table_number !== tableFilter) return false;
       if (!q) return true;
       return (
         r.full_name.toLowerCase().includes(q) ||
+        (r.project_name?.toLowerCase().includes(q) ?? false) ||
         (r.email?.toLowerCase().includes(q) ?? false) ||
         (r.contact_number?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [records, searchQuery, showFlaggedOnly, suspiciousMap]);
+  }, [records, searchQuery, showFlaggedOnly, tableFilter, suspiciousMap]);
 
   return (
     <div
@@ -329,6 +395,28 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
 
             <div className="space-y-1">
               <label
+                htmlFor="kiosk-project"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-300"
+              >
+                Project / Group <span className="text-rose-400">*</span>
+              </label>
+              <select
+                id="kiosk-project"
+                required
+                value={projectName}
+                onChange={(e) => setProjectName(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:border-amber-400"
+              >
+                {PROJECT_GROUPS.map((proj) => (
+                  <option key={proj} value={proj}>
+                    {proj}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label
                 htmlFor="kiosk-email"
                 className="block text-xs font-bold uppercase tracking-wider text-slate-300"
               >
@@ -411,17 +499,63 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
                 </button>
               )}
             </div>
-            <div className="relative w-full sm:w-64">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search name, email, or phone..."
-                className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
-              />
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <button
+                type="button"
+                disabled={records.length === 0}
+                onClick={() =>
+                  downloadTextFile(
+                    `paskong-vonotec-seating-${new Date().toISOString().slice(0, 10)}.csv`,
+                    exportRegistrationsCsv(records)
+                  )
+                }
+                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-45 border border-slate-700 text-[11px] font-semibold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export CSV</span>
+              </button>
+              <div className="relative flex-1 sm:w-56">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search name, project, contact..."
+                  className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                />
+              </div>
             </div>
           </div>
+
+          {tableSummaries.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pb-3 mb-3 border-b border-slate-800/80">
+              <button
+                type="button"
+                onClick={() => setTableFilter(null)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition ${
+                  tableFilter === null
+                    ? 'bg-amber-400 text-slate-950 border-amber-300'
+                    : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500'
+                }`}
+              >
+                All Tables ({records.length})
+              </button>
+              {tableSummaries.map((t) => (
+                <button
+                  key={t.table}
+                  type="button"
+                  onClick={() => setTableFilter((cur) => (cur === t.table ? null : t.table))}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition ${
+                    tableFilter === t.table
+                      ? 'bg-amber-400 text-slate-950 border-amber-300'
+                      : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500'
+                  }`}
+                >
+                  T{t.table} · {t.project} ({t.count}/10)
+                </button>
+              ))}
+            </div>
+          )}
 
           {loadError && (
             <div className="mb-3 rounded-xl border border-rose-500/40 bg-rose-950/60 px-3 py-2 text-xs text-rose-200">
@@ -470,7 +604,18 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
                           )}
                           {rec.source === 'mobile' ? 'Phone' : 'Kiosk'}
                         </span>
-                        <span
+                      {rec.table_number != null && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-400/15 text-amber-200 border border-amber-300/35">
+                          Table {rec.table_number}
+                          {rec.seat_number != null ? ` · Seat ${rec.seat_number}` : ''}
+                        </span>
+                      )}
+                      {rec.project_name && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-slate-200 border border-slate-700">
+                          {rec.project_name}
+                        </span>
+                      )}
+                      <span
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                             rec.door_checked_in_at
                               ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/25'
@@ -480,6 +625,38 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
                           {rec.door_checked_in_at ? 'Door Verified' : 'Pending Door Scan'}
                         </span>
                       </div>
+                      {editingSeatingId === rec.id && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <label className="text-[11px] text-slate-300 flex items-center gap-1">
+                            Table
+                            <input
+                              type="number"
+                              min={1}
+                              value={editTableNum}
+                              onChange={(e) => setEditTableNum(e.target.value)}
+                              className="w-14 px-2 py-0.5 rounded bg-slate-900 border border-slate-600 text-xs text-white"
+                            />
+                          </label>
+                          <label className="text-[11px] text-slate-300 flex items-center gap-1">
+                            Seat
+                            <input
+                              type="number"
+                              min={1}
+                              max={10}
+                              value={editSeatNum}
+                              onChange={(e) => setEditSeatNum(e.target.value)}
+                              className="w-14 px-2 py-0.5 rounded bg-slate-900 border border-slate-600 text-xs text-white"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveSeating(rec)}
+                            className="px-2 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3 h-3" /> Save
+                          </button>
+                        </div>
+                      )}
                       {contactMeta && (
                         <p className="text-xs text-slate-400 truncate">{contactMeta}</p>
                       )}
@@ -491,14 +668,32 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(rec)}
-                      title="Remove entry"
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (editingSeatingId === rec.id) {
+                            setEditingSeatingId(null);
+                          } else {
+                            setEditingSeatingId(rec.id);
+                            setEditTableNum(rec.table_number != null ? String(rec.table_number) : '');
+                            setEditSeatNum(rec.seat_number != null ? String(rec.seat_number) : '');
+                          }
+                        }}
+                        title="Edit table & seat"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-amber-300 hover:bg-amber-500/10 transition cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(rec)}
+                        title="Remove entry"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 );
               })

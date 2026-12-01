@@ -120,5 +120,33 @@ describe('gateScanner', () => {
     const flushed = await flushGateQueue();
     expect(flushed).toEqual({ syncedCount: 1, remaining: 1 });
     expect(getGateQueueCount()).toBe(1);
+
+    // Online scan maps project & table seating fields from check_in_gate
+    rpcSpy.mockResolvedValueOnce({
+      data: [
+        {
+          outcome: 'checked_in',
+          id: id2,
+          full_name: 'Guest 2',
+          project_name: 'Project Alpha',
+          table_number: 3,
+          seat_number: 4,
+        },
+      ],
+      error: null,
+      count: null,
+      status: 200,
+      statusText: 'OK',
+      success: true,
+    });
+    const onlineRes = await checkInGate(`PV2026:${id2}`);
+    expect(onlineRes).toMatchObject({
+      outcome: 'checked_in',
+      id: id2,
+      fullName: 'Guest 2',
+      projectName: 'Project Alpha',
+      tableNumber: 3,
+      seatNumber: 4,
+    });
   });
 });

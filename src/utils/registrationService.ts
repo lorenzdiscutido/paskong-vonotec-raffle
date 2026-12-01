@@ -10,6 +10,9 @@ export interface RegistrationRecord {
   contact_number: string | null;
   device_id?: string | null;
   source: RegistrationSource;
+  project_name?: string | null;
+  table_number?: number | null;
+  seat_number?: number | null;
   door_checked_in_at?: string | null;
   created_at: string;
 }
@@ -18,6 +21,7 @@ export interface RegisterAttendeeInput {
   fullName: string;
   email?: string;
   contactNumber?: string;
+  projectName?: string;
   source: RegistrationSource;
 }
 
@@ -145,6 +149,7 @@ export async function registerAttendee(
   }
 
   const deviceId = input.source === 'mobile' ? getOrCreateDeviceId() : null;
+  const projectName = input.projectName?.trim() || 'Other / Walk-in';
 
   let inserted: RegistrationRecord | null;
   let error: { code?: string; message?: string; details?: string } | null;
@@ -155,6 +160,7 @@ export async function registerAttendee(
       p_email: email,
       p_contact_number: contactNumber,
       p_device_id: deviceId,
+      p_project_name: projectName,
     });
     error = res.error;
     const rows = Array.isArray(res.data) ? res.data : res.data ? [res.data] : [];
@@ -168,6 +174,7 @@ export async function registerAttendee(
         contact_number: contactNumber,
         device_id: null,
         source: input.source,
+        project_name: projectName,
         door_checked_in_at: input.source === 'kiosk' ? new Date().toISOString() : null,
       })
       .select()
@@ -284,6 +291,9 @@ export async function verifyGuestPassExists(id: string): Promise<boolean> {
 export async function getGuestPassStatus(id: string): Promise<{
   exists: boolean;
   doorCheckedInAt: string | null;
+  projectName?: string | null;
+  tableNumber?: number | null;
+  seatNumber?: number | null;
 }> {
   const client = getSupabaseClient();
   if (!client || !id) return { exists: true, doorCheckedInAt: null };
@@ -294,12 +304,21 @@ export async function getGuestPassStatus(id: string): Promise<{
       return { exists: true, doorCheckedInAt: null };
     }
     const row = (Array.isArray(data) ? data[0] : data) as
-      | { exists_in_db?: boolean; door_checked_in_at?: string | null }
+      | {
+          exists_in_db?: boolean;
+          door_checked_in_at?: string | null;
+          project_name?: string | null;
+          table_number?: number | null;
+          seat_number?: number | null;
+        }
       | undefined;
     if (!row) return { exists: true, doorCheckedInAt: null };
     return {
       exists: Boolean(row.exists_in_db),
       doorCheckedInAt: row.door_checked_in_at ?? null,
+      projectName: row.project_name ?? null,
+      tableNumber: row.table_number ?? null,
+      seatNumber: row.seat_number ?? null,
     };
   } catch (err) {
     console.warn('[registration] Network error checking guest pass status:', err);
@@ -339,6 +358,71 @@ export async function deleteRegistration(id: string): Promise<{ ok: boolean; err
     return { ok: false, error: error.message };
   }
   return { ok: true };
+}
+
+export async function updateGuestSeating(
+  id: string,
+  seating: { projectName?: string; tableNumber?: number | null; seatNumber?: number | null }
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, error: 'Supabase is not configured yet.' };
+  }
+
+  const patch: Record<string, unknown> = {};
+  if (seating.projectName !== undefined) {
+    patch.project_name = seating.projectName.trim() || 'Other / Walk-in';
+  }
+  if (seating.tableNumber !== undefined) {
+    patch.table_number = seating.tableNumber;
+  }
+  if (seating.seatNumber !== undefined) {
+    patch.seat_number = seating.seatNumber;
+  }
+
+  const { error } = await client.from('registrations').update(patch).eq('id', id);
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  return { ok: true };
+}
+
+function escapeCsvCell(value: string): string {
+  if (/[",\r\n]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
+export function exportRegistrationsCsv(records: RegistrationRecord[]): string {
+  const header = 'Name,Project,Table,Seat,Email,Phone,Source,Door Verified,Registered At';
+  const sorted = [...records].sort((a, b) => {
+    const ta = a.table_number ?? 9999;
+    const tb = b.table_number ?? 9999;
+    if (ta !== tb) return ta - tb;
+    const sa = a.seat_number ?? 9999;
+    const sb = b.seat_number ?? 9999;
+    if (sa !== sb) return sa - sb;
+    return a.full_name.localeCompare(b.full_name);
+  });
+
+  const rows = sorted.map((r) =>
+    [
+      r.full_name,
+      r.project_name || 'Other / Walk-in',
+      r.table_number != null ? `Table ${r.table_number}` : '',
+      r.seat_number != null ? `Seat ${r.seat_number}` : '',
+      r.email ?? '',
+      r.contact_number ?? '',
+      r.source === 'kiosk' ? 'Usher Kiosk' : 'Mobile QR',
+      r.door_checked_in_at ? 'Verified' : 'Pending',
+      new Date(r.created_at).toLocaleString(),
+    ]
+      .map((cell) => escapeCsvCell(String(cell)))
+      .join(',')
+  );
+
+  return [header, ...rows].join('\n');
 }
 
 let realtimeChannelSeq = 0;

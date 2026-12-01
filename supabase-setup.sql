@@ -74,7 +74,10 @@ alter table public.registrations
   add column if not exists device_id text;
 
 alter table public.registrations
-  add column if not exists door_checked_in_at timestamptz;
+  add column if not exists door_checked_in_at timestamptz,
+  add column if not exists project_name text not null default 'Other / Walk-in',
+  add column if not exists table_number integer,
+  add column if not exists seat_number integer;
 
 create unique index if not exists registrations_unique_name_idx
   on public.registrations (lower(trim(full_name)));
@@ -93,7 +96,8 @@ create unique index if not exists registrations_unique_mobile_device_idx
   where source = 'mobile' and device_id is not null and trim(device_id) <> '';
 
 alter table public.registrations enable row level security;
-grant select, insert, delete on table public.registrations to anon, authenticated;
+grant select, insert, update, delete on table public.registrations to authenticated;
+grant select, insert, delete on table public.registrations to anon;
 
 drop policy if exists "Allow public read registrations" on public.registrations;
 create policy "Allow public read registrations"
@@ -107,18 +111,108 @@ create policy "Allow public insert registrations"
   to authenticated
   with check (public.is_admin() and char_length(trim(full_name)) >= 2);
 
+drop policy if exists "Allow admin update registrations" on public.registrations;
+create policy "Allow admin update registrations"
+  on public.registrations for update
+  to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
 drop policy if exists "Allow public delete registrations" on public.registrations;
 create policy "Allow public delete registrations"
   on public.registrations for delete
   to authenticated
   using (public.is_admin());
 
--- 4. Public guest self-registration RPC (writes without exposing other guests' rows)
+-- 4. Project-grouped seating assignment (max 10 seats per table, 1 project per table)
+create or replace function public.assign_project_seat(p_project text)
+returns table (
+  assigned_table integer,
+  assigned_seat integer
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_project text := coalesce(nullif(trim(p_project), ''), 'Other / Walk-in');
+  v_table integer;
+  v_seat integer;
+begin
+  perform pg_advisory_xact_lock(hashtext('vonotec_seating'));
+
+  -- Find earliest table already assigned to this project with fewer than 10 guests
+  select r.table_number
+  into v_table
+  from public.registrations r
+  where lower(trim(r.project_name)) = lower(v_project)
+    and r.table_number is not null
+  group by r.table_number
+  having count(*) < 10
+  order by r.table_number asc
+  limit 1;
+
+  -- If none available, allocate the next unused table number globally
+  if v_table is null then
+    select coalesce(max(r.table_number), 0) + 1
+    into v_table
+    from public.registrations r;
+  end if;
+
+  -- Pick lowest open seat 1..10 at that table
+  select s.seat
+  into v_seat
+  from generate_series(1, 10) as s(seat)
+  where not exists (
+    select 1
+    from public.registrations r
+    where r.table_number = v_table
+      and r.seat_number = s.seat
+  )
+  order by s.seat asc
+  limit 1;
+
+  if v_seat is null then
+    v_seat := 1;
+  end if;
+
+  return query select v_table, v_seat;
+end;
+$$;
+
+create or replace function public.trg_assign_registration_seat()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_assigned record;
+begin
+  new.project_name := coalesce(nullif(trim(new.project_name), ''), 'Other / Walk-in');
+  if new.table_number is null or new.seat_number is null then
+    select * into v_assigned from public.assign_project_seat(new.project_name);
+    new.table_number := coalesce(new.table_number, v_assigned.assigned_table);
+    new.seat_number := coalesce(new.seat_number, v_assigned.assigned_seat);
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_registrations_assign_seat on public.registrations;
+create trigger trg_registrations_assign_seat
+  before insert on public.registrations
+  for each row
+  execute function public.trg_assign_registration_seat();
+
+-- 5. Public guest self-registration RPC (writes without exposing other guests' rows)
+drop function if exists public.register_guest(text, text, text, text);
 create or replace function public.register_guest(
   p_full_name text,
   p_email text default null,
   p_contact_number text default null,
-  p_device_id text default null
+  p_device_id text default null,
+  p_project_name text default 'Other / Walk-in'
 )
 returns table (
   id uuid,
@@ -126,6 +220,9 @@ returns table (
   email text,
   contact_number text,
   source text,
+  project_name text,
+  table_number integer,
+  seat_number integer,
   created_at timestamptz
 )
 language plpgsql
@@ -141,6 +238,7 @@ declare
   v_phone_core text;
   v_email_domain text;
   v_device text := nullif(trim(coalesce(p_device_id, '')), '');
+  v_project text := coalesce(nullif(trim(coalesce(p_project_name, '')), ''), 'Other / Walk-in');
 begin
   select coalesce(
     (select s.registration_open from public.app_settings s where s.key = 'event'),
@@ -187,19 +285,22 @@ begin
   end if;
 
   return query
-  insert into public.registrations (full_name, email, contact_number, device_id, source)
-  values (v_name, v_email, v_phone, v_device, 'mobile')
+  insert into public.registrations (full_name, email, contact_number, device_id, source, project_name)
+  values (v_name, v_email, v_phone, v_device, 'mobile', v_project)
   returning
     registrations.id,
     registrations.full_name,
     registrations.email,
     registrations.contact_number,
     registrations.source,
+    registrations.project_name,
+    registrations.table_number,
+    registrations.seat_number,
     registrations.created_at;
 end;
 $$;
 
-grant execute on function public.register_guest(text, text, text, text) to anon, authenticated;
+grant execute on function public.register_guest(text, text, text, text, text) to anon, authenticated;
 
 create or replace function public.check_guest_pass(p_id uuid)
 returns boolean
@@ -217,10 +318,14 @@ $$;
 
 grant execute on function public.check_guest_pass(uuid) to anon, authenticated;
 
+drop function if exists public.get_guest_pass_status(uuid);
 create or replace function public.get_guest_pass_status(p_id uuid)
 returns table (
   exists_in_db boolean,
-  door_checked_in_at timestamptz
+  door_checked_in_at timestamptz,
+  project_name text,
+  table_number integer,
+  seat_number integer
 )
 language sql
 stable
@@ -229,11 +334,17 @@ set search_path = public
 as $$
   select
     exists(select 1 from public.registrations where id = p_id) as exists_in_db,
-    (select r.door_checked_in_at from public.registrations r where r.id = p_id) as door_checked_in_at;
+    r.door_checked_in_at,
+    r.project_name,
+    r.table_number,
+    r.seat_number
+  from (select 1) as dummy
+  left join public.registrations r on r.id = p_id;
 $$;
 
 grant execute on function public.get_guest_pass_status(uuid) to anon, authenticated;
 
+drop function if exists public.check_in_gate(uuid);
 create or replace function public.check_in_gate(p_id uuid)
 returns table (
   outcome text,
@@ -241,7 +352,10 @@ returns table (
   full_name text,
   email text,
   contact_number text,
-  door_checked_in_at timestamptz
+  door_checked_in_at timestamptz,
+  project_name text,
+  table_number integer,
+  seat_number integer
 )
 language plpgsql
 security definer
@@ -251,7 +365,7 @@ declare
   v_row public.registrations%rowtype;
 begin
   if not public.is_admin() then
-    return query select 'forbidden'::text, null::uuid, null::text, null::text, null::text, null::timestamptz;
+    return query select 'forbidden'::text, null::uuid, null::text, null::text, null::text, null::timestamptz, null::text, null::integer, null::integer;
     return;
   end if;
 
@@ -260,7 +374,7 @@ begin
   where r.id = p_id;
 
   if not found then
-    return query select 'not_found'::text, null::uuid, null::text, null::text, null::text, null::timestamptz;
+    return query select 'not_found'::text, null::uuid, null::text, null::text, null::text, null::timestamptz, null::text, null::integer, null::integer;
     return;
   end if;
 
@@ -271,7 +385,10 @@ begin
       v_row.full_name,
       v_row.email,
       v_row.contact_number,
-      v_row.door_checked_in_at;
+      v_row.door_checked_in_at,
+      v_row.project_name,
+      v_row.table_number,
+      v_row.seat_number;
     return;
   end if;
 
@@ -286,7 +403,10 @@ begin
     v_row.full_name,
     v_row.email,
     v_row.contact_number,
-    v_row.door_checked_in_at;
+    v_row.door_checked_in_at,
+    v_row.project_name,
+    v_row.table_number,
+    v_row.seat_number;
 end;
 $$;
 

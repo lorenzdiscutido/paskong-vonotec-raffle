@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Participant } from '../../types/raffle';
 import {
   RegistrationRecord,
+  exportRegistrationsCsv,
   findSuspiciousDuplicateIds,
   isValidEmail,
   isValidMobileNumber,
@@ -202,5 +203,39 @@ describe('registrationService', () => {
     expect(addedCount).toBe(1);
     expect(merged).toHaveLength(1);
     expect(merged[0].name).toBe('Verified Guest');
+  });
+
+  it('exports registrations sorted by table and seat with project columns', () => {
+    const records: RegistrationRecord[] = [
+      {
+        id: 'u-2',
+        full_name: 'Maria Santos',
+        email: 'maria@vonotec.com',
+        contact_number: '09171234567',
+        source: 'kiosk',
+        project_name: 'Project Beta',
+        table_number: 2,
+        seat_number: 1,
+        door_checked_in_at: '2026-12-01T10:00:00Z',
+        created_at: '2026-12-01T09:05:00Z',
+      },
+      {
+        id: 'u-1',
+        full_name: 'Juan, Jr.',
+        email: null,
+        contact_number: '09181234567',
+        source: 'mobile',
+        project_name: 'Project Alpha',
+        table_number: 1,
+        seat_number: 3,
+        door_checked_in_at: null,
+        created_at: '2026-12-01T09:00:00Z',
+      },
+    ];
+    const csv = exportRegistrationsCsv(records);
+    const lines = csv.split('\n');
+    expect(lines[0]).toBe('Name,Project,Table,Seat,Email,Phone,Source,Door Verified,Registered At');
+    expect(lines[1]).toContain('"Juan, Jr.",Project Alpha,Table 1,Seat 3');
+    expect(lines[2]).toContain('Maria Santos,Project Beta,Table 2,Seat 1');
   });
 });

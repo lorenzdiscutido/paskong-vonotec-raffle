@@ -23,6 +23,9 @@ export interface GateCheckInResult {
   email?: string | null;
   contactNumber?: string | null;
   doorCheckedInAt?: string | null;
+  projectName?: string | null;
+  tableNumber?: number | null;
+  seatNumber?: number | null;
 }
 
 export function formatQrPayload(registrationId: string): string {
@@ -109,6 +112,9 @@ export async function checkInGate(rawOrId: string): Promise<GateCheckInResult> {
           email?: string | null;
           contact_number?: string | null;
           door_checked_in_at?: string | null;
+          project_name?: string | null;
+          table_number?: number | null;
+          seat_number?: number | null;
         }
       | undefined;
 
@@ -123,6 +129,9 @@ export async function checkInGate(rawOrId: string): Promise<GateCheckInResult> {
       email: row.email ?? null,
       contactNumber: row.contact_number ?? null,
       doorCheckedInAt: row.door_checked_in_at ?? null,
+      projectName: row.project_name ?? null,
+      tableNumber: row.table_number ?? null,
+      seatNumber: row.seat_number ?? null,
     };
   } catch (err) {
     console.warn('[gateScanner] Network error during check-in, queueing offline:', err);

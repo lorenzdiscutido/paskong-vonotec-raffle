@@ -1,3 +1,12 @@
+export const PROJECT_GROUPS = [
+  'Project Alpha',
+  'Project Beta',
+  'Project Gamma',
+  'Project Delta',
+  'Head Office / Admin',
+  'Other / Walk-in',
+] as const;
+
 export interface SponsorItem {
   id: string;
   name: string;
