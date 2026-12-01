@@ -10,6 +10,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { AnimatedWinterBackdrop } from './AnimatedWinterBackdrop';
+import { EventPosterCard } from './EventPosterCard';
 import { GuestLandingPage } from './GuestLandingPage';
 import { isSupabaseConfigured } from '../utils/supabaseClient';
 import {
@@ -100,7 +101,7 @@ export const RegistrationMobileView: React.FC = () => {
     <div className="relative min-h-screen w-full overflow-x-hidden touch-pan-y bg-slate-950 text-slate-100 flex flex-col items-center justify-center px-4 py-8">
       <AnimatedWinterBackdrop theme="christmas" />
 
-      <div className="relative z-10 w-full max-w-md space-y-5">
+      <div className="relative z-10 w-full max-w-4xl space-y-6">
         <div className="flex justify-start">
           <button
             type="button"
@@ -112,7 +113,15 @@ export const RegistrationMobileView: React.FC = () => {
           </button>
         </div>
 
-        {/* Header */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
+          {/* Left Side: Event Poster */}
+          <div className="lg:col-span-5 flex justify-center">
+            <EventPosterCard />
+          </div>
+
+          {/* Right Side: Header + Registration Form / Party Pass */}
+          <div className="lg:col-span-7 w-full max-w-md mx-auto lg:max-w-none space-y-5">
+            {/* Header */}
         <div className="text-center space-y-2">
           <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-slate-900/85 border border-amber-300/35 shadow-lg backdrop-blur-md">
             <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-white/95 shadow-sm">
@@ -284,6 +293,8 @@ export const RegistrationMobileView: React.FC = () => {
             </button>
           </form>
         )}
+          </div>
+        </div>
       </div>
     </div>
   );

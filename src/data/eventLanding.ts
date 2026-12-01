@@ -37,15 +37,15 @@ export const EVENT_LANDING_CONFIG: EventLandingConfig = {
   eventTitlePrimary: 'PASKONG VONOTEC',
   eventTitleAccent: '2026',
   shortDescription:
-    'Welcome to Vonotec’s annual Christmas celebration — sign in below to register your attendance and claim your official digital party pass.',
+    'Welcome to Vonotec’s annual Christmas celebration — register below to confirm your attendance and claim your official digital party pass.',
   dateLabel: 'December 18, 2026',
   dayOfWeek: 'Friday',
   startTime: '6:00 PM',
   venue: 'Grand Ballroom · Venue TBA',
   dressCode: 'Smart Festive · Red, Gold, or Navy',
-  signInButtonLabel: 'Sign in',
+  signInButtonLabel: 'Register',
   signInInstruction:
-    'Attendees: tap Sign in above to register your attendance and get your digital pass. Guests without a phone may check in at the Usher Desk.',
+    'Attendees: tap Register above to register your attendance and get your digital pass. Guests without a phone may check in at the Usher Desk.',
   posterImageUrl: '/winter-village-bg.jpg',
   sponsors: [
     {
