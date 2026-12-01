@@ -219,6 +219,14 @@ export async function signOutAdmin(): Promise<void> {
   await client.auth.signOut();
 }
 
+export async function verifyGuestPassExists(id: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client || !id) return true;
+  const { data, error } = await client.rpc('check_guest_pass', { p_id: id });
+  if (error) return true;
+  return Boolean(data);
+}
+
 export async function fetchRegistrations(): Promise<{
   records: RegistrationRecord[];
   error?: string;

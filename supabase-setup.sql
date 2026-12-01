@@ -167,6 +167,22 @@ $$;
 
 grant execute on function public.register_guest(text, text, text, text) to anon, authenticated;
 
+create or replace function public.check_guest_pass(p_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.registrations
+    where id = p_id
+  );
+$$;
+
+grant execute on function public.check_guest_pass(uuid) to anon, authenticated;
+
 -- 5. Enable Realtime updates for the Raffle Stage, Usher Kiosk, and Pause/Reopen toggle
 do $$
 begin

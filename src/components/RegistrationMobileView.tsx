@@ -18,6 +18,7 @@ import {
   fetchRegistrationOpen,
   registerAttendee,
   subscribeToRegistrationStatus,
+  verifyGuestPassExists,
 } from '../utils/registrationService';
 import { STORAGE_KEYS, loadFromStorage, saveToStorage } from '../utils/storage';
 
@@ -57,6 +58,25 @@ export const RegistrationMobileView: React.FC = () => {
       saveToStorage(GUEST_PASS_KEY, savedPass);
     }
   }, [savedPass]);
+
+  // If the organizer deleted this guest from Kiosk/Supabase, clear their stale local pass
+  useEffect(() => {
+    if (!supabaseReady || !savedPass?.id) return;
+    let cancelled = false;
+    void verifyGuestPassExists(savedPass.id).then((exists) => {
+      if (!cancelled && !exists) {
+        setSavedPass(null);
+        try {
+          window.localStorage.removeItem(GUEST_PASS_KEY);
+        } catch {
+          // Ignore storage errors
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [supabaseReady, savedPass?.id, showForm]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
