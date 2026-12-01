@@ -6,6 +6,7 @@ import {
   Download,
   ExternalLink,
   FileSpreadsheet,
+  LogOut,
   Monitor,
   PauseCircle,
   Pencil,
@@ -42,6 +43,7 @@ import {
   fetchRegistrations,
   mergeRegistrationsIntoParticipants,
   setRegistrationOpen as updateRegistrationOpen,
+  signOutAdmin,
   subscribeToRegistrationStatus,
 } from '../utils/registrationService';
 
@@ -1254,16 +1256,16 @@ export const ManageModal: React.FC<ManageModalProps> = ({
                     type="button"
                     onClick={() => {
                       onPlayClick();
-                      const url = `${window.location.origin}${window.location.pathname}?view=register`;
+                      const url = `${window.location.origin}${window.location.pathname}`;
                       void navigator.clipboard?.writeText(url);
-                      setCloudSyncFeedback('Copied Guest Check-In URL to clipboard.');
+                      setCloudSyncFeedback('Copied public Guest Landing & Check-In URL to clipboard.');
                     }}
                     className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
                   >
                     <Copy className="w-3.5 h-3.5" /> Copy Guest Link
                   </button>
                   <a
-                    href="?view=register"
+                    href="/"
                     target="_blank"
                     rel="noreferrer"
                     className="px-3 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-sky-200 text-xs font-semibold flex items-center gap-1.5 transition"
@@ -1374,6 +1376,17 @@ export const ManageModal: React.FC<ManageModalProps> = ({
                       >
                         <Users className="w-3.5 h-3.5" />
                         Use Registered Only
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onPlayClick();
+                          void signOutAdmin();
+                        }}
+                        className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-rose-500/30 text-rose-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        Sign Out Admin
                       </button>
                     </>
                   )}

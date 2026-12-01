@@ -106,19 +106,56 @@ export async function registerAttendee(
 
   const deviceId = input.source === 'mobile' ? getOrCreateDeviceId() : null;
 
-  const { data, error } = await client
-    .from('registrations')
-    .insert({
-      full_name: fullName,
-      email,
-      contact_number: contactNumber,
-      device_id: deviceId,
-      source: input.source,
-    })
-    .select()
-    .single();
+  let inserted: RegistrationRecord | null;
+  let error: { code?: string; message?: string; details?: string } | null;
+
+  if (input.source === 'mobile') {
+    const res = await client.rpc('register_guest', {
+      p_full_name: fullName,
+      p_email: email,
+      p_contact_number: contactNumber,
+      p_device_id: deviceId,
+    });
+    error = res.error;
+    const rows = Array.isArray(res.data) ? res.data : res.data ? [res.data] : [];
+    inserted = (rows[0] as RegistrationRecord | undefined) ?? null;
+  } else {
+    const res = await client
+      .from('registrations')
+      .insert({
+        full_name: fullName,
+        email,
+        contact_number: contactNumber,
+        device_id: null,
+        source: input.source,
+      })
+      .select()
+      .single();
+    error = res.error;
+    inserted = (res.data as RegistrationRecord | null) ?? null;
+  }
 
   if (error) {
+    const msgUpper = (error.message ?? '').toUpperCase();
+    if (msgUpper.includes('REGISTRATION_PAUSED')) {
+      return {
+        ok: false,
+        error:
+          'Public registration is currently paused by the event host. Please check in at the Usher Desk.',
+      };
+    }
+    if (msgUpper.includes('CONTACT_REQUIRED')) {
+      return {
+        ok: false,
+        error: 'Please provide your email address or mobile number (at least one is required).',
+      };
+    }
+    if (msgUpper.includes('INVALID_NAME')) {
+      return {
+        ok: false,
+        error: 'Please enter your full name (at least 2 characters).',
+      };
+    }
     if (error.code === '23505') {
       const detail = `${error.message ?? ''} ${error.details ?? ''}`.toLowerCase();
       if (detail.includes('email')) {
@@ -161,7 +198,25 @@ export async function registerAttendee(
     return { ok: false, error: error.message || 'Could not complete registration.' };
   }
 
-  return { ok: true, record: data as RegistrationRecord };
+  if (!inserted) {
+    return { ok: false, error: 'Could not complete registration.' };
+  }
+
+  return { ok: true, record: inserted };
+}
+
+export async function checkIsAdmin(): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+  const { data, error } = await client.rpc('is_admin');
+  if (error) return false;
+  return Boolean(data);
+}
+
+export async function signOutAdmin(): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+  await client.auth.signOut();
 }
 
 export async function fetchRegistrations(): Promise<{

@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowLeft,
   CheckCircle2,
-  Lock,
+  ExternalLink,
+  LogOut,
   PauseCircle,
   PlayCircle,
   Search,
@@ -22,26 +22,14 @@ import {
   fetchRegistrationOpen,
   fetchRegistrations,
   findSuspiciousDuplicateIds,
-  getKioskPin,
   registerAttendee,
   setRegistrationOpen as updateRegistrationOpen,
+  signOutAdmin,
   subscribeToRegistrationStatus,
   subscribeToRegistrations,
 } from '../utils/registrationService';
 
-const KIOSK_UNLOCK_SESSION_KEY = 'vonotec_kiosk_unlocked_v1';
-
 export const RegistrationKioskView: React.FC = () => {
-  const [unlocked, setUnlocked] = useState<boolean>(() => {
-    try {
-      return window.sessionStorage.getItem(KIOSK_UNLOCK_SESSION_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState(false);
-
   const [records, setRecords] = useState<RegistrationRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -77,7 +65,7 @@ export const RegistrationKioskView: React.FC = () => {
   }, [supabaseReady]);
 
   useEffect(() => {
-    if (!unlocked || !supabaseReady) return;
+    if (!supabaseReady) return;
     void refreshList();
     void fetchRegistrationOpen().then(({ open }) => setRegistrationOpen(open));
     const unsubRegs = subscribeToRegistrations(() => {
@@ -90,7 +78,7 @@ export const RegistrationKioskView: React.FC = () => {
       unsubRegs();
       unsubStatus();
     };
-  }, [unlocked, supabaseReady, refreshList]);
+  }, [supabaseReady, refreshList]);
 
   const handleToggleRegistrationOpen = async () => {
     if (!supabaseReady || togglingOpen) return;
@@ -102,31 +90,6 @@ export const RegistrationKioskView: React.FC = () => {
       setRegistrationOpen(nextOpen);
     } else {
       setLoadError(res.error ?? 'Failed to update registration status.');
-    }
-  };
-
-  const handleUnlock = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (pinInput.trim() === getKioskPin()) {
-      setUnlocked(true);
-      setPinError(false);
-      try {
-        window.sessionStorage.setItem(KIOSK_UNLOCK_SESSION_KEY, '1');
-      } catch {
-        // Ignore sessionStorage errors in restricted environments
-      }
-    } else {
-      setPinError(true);
-    }
-  };
-
-  const handleLock = () => {
-    setUnlocked(false);
-    setPinInput('');
-    try {
-      window.sessionStorage.removeItem(KIOSK_UNLOCK_SESSION_KEY);
-    } catch {
-      // Ignore
     }
   };
 
@@ -190,56 +153,8 @@ export const RegistrationKioskView: React.FC = () => {
     });
   }, [records, searchQuery, showFlaggedOnly, suspiciousMap]);
 
-  if (!unlocked) {
-    return (
-      <div className="relative min-h-screen w-full bg-slate-950 text-slate-100 flex items-center justify-center px-4">
-        <AnimatedWinterBackdrop theme="christmas" />
-        <form
-          onSubmit={handleUnlock}
-          className="relative z-10 w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900/90 p-6 shadow-2xl backdrop-blur-xl space-y-4 text-center"
-        >
-          <div className="mx-auto w-12 h-12 rounded-full bg-amber-400/15 border border-amber-300/30 flex items-center justify-center">
-            <Lock className="w-6 h-6 text-amber-300" />
-          </div>
-          <div>
-            <h1 className="font-display text-xl font-bold text-white">Usher Check-In Kiosk</h1>
-            <p className="text-xs text-slate-400 mt-1">
-              Enter the 4-digit event PIN to register walk-in guests.
-            </p>
-          </div>
-          <input
-            type="password"
-            inputMode="numeric"
-            value={pinInput}
-            onChange={(e) => {
-              setPinInput(e.target.value);
-              setPinError(false);
-            }}
-            placeholder="Enter PIN (default: 1225)"
-            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-center text-lg tracking-widest text-amber-200 font-bold focus:outline-none focus:border-amber-400"
-          />
-          {pinError && (
-            <p className="text-xs text-rose-400 font-medium">Incorrect PIN. Try again.</p>
-          )}
-          <button
-            type="submit"
-            className="vonotec-festive-btn w-full py-2.5 rounded-xl font-display font-bold text-sm cursor-pointer"
-          >
-            Unlock Kiosk
-          </button>
-          <a
-            href="?"
-            className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white transition"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" /> Back to Main Stage
-          </a>
-        </form>
-      </div>
-    );
-  }
-
   return (
-    <div className="relative min-h-screen w-full bg-slate-950 text-slate-100 flex flex-col">
+    <div className="relative min-h-screen w-full touch-pan-y bg-slate-950 text-slate-100 flex flex-col">
       <AnimatedWinterBackdrop theme="christmas" />
 
       {/* Header */}
@@ -296,13 +211,22 @@ export const RegistrationKioskView: React.FC = () => {
             <Users className="w-3.5 h-3.5" />
             <span>{records.length} Registered</span>
           </div>
-          <button
-            type="button"
-            onClick={handleLock}
-            className="px-3 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer"
+          <a
+            href="?view=admin"
+            className="px-3 py-1.5 rounded-full bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-xs font-semibold text-sky-200 flex items-center gap-1.5 transition"
           >
-            <Lock className="w-3.5 h-3.5" /> Lock
-          </button>
+            <span>Open Stage</span>
+            <ExternalLink className="w-3 h-3" />
+          </a>
+          {supabaseReady && (
+            <button
+              type="button"
+              onClick={() => void signOutAdmin()}
+              className="px-3 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Sign Out
+            </button>
+          )}
         </div>
       </header>
 

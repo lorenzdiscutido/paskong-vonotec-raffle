@@ -1,5 +1,31 @@
 -- Run this script once in your Supabase Dashboard -> SQL Editor -> New Query -> Run
 
+-- 1. Admin authorization table & helper
+create table if not exists public.admin_users (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  email text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.admin_users enable row level security;
+
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.admin_users
+    where user_id = auth.uid()
+  );
+$$;
+
+grant execute on function public.is_admin() to anon, authenticated;
+
+-- 2. Event open/paused setting
 create table if not exists public.app_settings (
   key text primary key,
   registration_open boolean not null default true,
@@ -22,14 +48,17 @@ create policy "Allow public read app_settings"
 drop policy if exists "Allow public upsert app_settings" on public.app_settings;
 create policy "Allow public upsert app_settings"
   on public.app_settings for insert
-  with check (key = 'event');
+  to authenticated
+  with check (key = 'event' and public.is_admin());
 
 drop policy if exists "Allow public update app_settings" on public.app_settings;
 create policy "Allow public update app_settings"
   on public.app_settings for update
-  using (key = 'event')
-  with check (key = 'event');
+  to authenticated
+  using (key = 'event' and public.is_admin())
+  with check (key = 'event' and public.is_admin());
 
+-- 3. Guest registrations table & strict duplicate indexes
 create table if not exists public.registrations (
   id uuid primary key default gen_random_uuid(),
   full_name text not null,
@@ -43,7 +72,6 @@ create table if not exists public.registrations (
 alter table public.registrations
   add column if not exists device_id text;
 
--- Prevent duplicate registrations by full name, normalized email, phone digits, or mobile device
 create unique index if not exists registrations_unique_name_idx
   on public.registrations (lower(trim(full_name)));
 
@@ -59,44 +87,87 @@ create unique index if not exists registrations_unique_mobile_device_idx
   on public.registrations (device_id)
   where source = 'mobile' and device_id is not null and trim(device_id) <> '';
 
--- Enable Row Level Security
 alter table public.registrations enable row level security;
-
--- Grant table access to anon & authenticated roles
 grant select, insert, delete on table public.registrations to anon, authenticated;
 
--- Allow guests, kiosks, and the stage app to read, insert, and manage event registrations
 drop policy if exists "Allow public read registrations" on public.registrations;
 create policy "Allow public read registrations"
   on public.registrations for select
-  using (true);
+  to authenticated
+  using (public.is_admin());
 
 drop policy if exists "Allow public insert registrations" on public.registrations;
 create policy "Allow public insert registrations"
   on public.registrations for insert
-  with check (
-    char_length(trim(full_name)) >= 2
-    and (
-      source = 'kiosk'
-      or (
-        coalesce(
-          (select s.registration_open from public.app_settings s where s.key = 'event'),
-          true
-        ) = true
-        and (
-          trim(coalesce(email, '')) <> ''
-          or char_length(regexp_replace(coalesce(contact_number, ''), '\D', '', 'g')) >= 7
-        )
-      )
-    )
-  );
+  to authenticated
+  with check (public.is_admin() and char_length(trim(full_name)) >= 2);
 
 drop policy if exists "Allow public delete registrations" on public.registrations;
 create policy "Allow public delete registrations"
   on public.registrations for delete
-  using (true);
+  to authenticated
+  using (public.is_admin());
 
--- Enable Realtime updates for the Raffle Stage, Usher Kiosk, and Pause/Reopen toggle
+-- 4. Public guest self-registration RPC (writes without exposing other guests' rows)
+create or replace function public.register_guest(
+  p_full_name text,
+  p_email text default null,
+  p_contact_number text default null,
+  p_device_id text default null
+)
+returns table (
+  id uuid,
+  full_name text,
+  email text,
+  contact_number text,
+  source text,
+  created_at timestamptz
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_open boolean;
+  v_name text := trim(regexp_replace(coalesce(p_full_name, ''), '\s+', ' ', 'g'));
+  v_email text := nullif(lower(trim(coalesce(p_email, ''))), '');
+  v_phone text := nullif(trim(regexp_replace(coalesce(p_contact_number, ''), '\s+', ' ', 'g')), '');
+  v_phone_digits text := regexp_replace(coalesce(v_phone, ''), '\D', '', 'g');
+  v_device text := nullif(trim(coalesce(p_device_id, '')), '');
+begin
+  select coalesce(
+    (select s.registration_open from public.app_settings s where s.key = 'event'),
+    true
+  ) into v_open;
+
+  if not v_open then
+    raise exception 'REGISTRATION_PAUSED' using errcode = 'P0001';
+  end if;
+
+  if char_length(v_name) < 2 then
+    raise exception 'INVALID_NAME' using errcode = 'P0001';
+  end if;
+
+  if v_email is null and char_length(v_phone_digits) < 7 then
+    raise exception 'CONTACT_REQUIRED' using errcode = 'P0001';
+  end if;
+
+  return query
+  insert into public.registrations (full_name, email, contact_number, device_id, source)
+  values (v_name, v_email, v_phone, v_device, 'mobile')
+  returning
+    registrations.id,
+    registrations.full_name,
+    registrations.email,
+    registrations.contact_number,
+    registrations.source,
+    registrations.created_at;
+end;
+$$;
+
+grant execute on function public.register_guest(text, text, text, text) to anon, authenticated;
+
+-- 5. Enable Realtime updates for the Raffle Stage, Usher Kiosk, and Pause/Reopen toggle
 do $$
 begin
   if not exists (
@@ -118,3 +189,8 @@ begin
     alter publication supabase_realtime add table public.app_settings;
   end if;
 end $$;
+
+-- After creating your admin user in Supabase Dashboard -> Authentication -> Users, grant admin access:
+-- insert into public.admin_users (user_id, email)
+-- select id, email from auth.users where email = 'admin@vonotec.com'
+-- on conflict (user_id) do nothing;

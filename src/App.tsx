@@ -25,6 +25,7 @@ import { HostControllerView } from './components/HostControllerView';
 import { ClimbDurationInput } from './components/ClimbDurationInput';
 import { RegistrationMobileView } from './components/RegistrationMobileView';
 import { RegistrationKioskView } from './components/RegistrationKioskView';
+import { AdminAuthGate } from './components/AdminAuthGate';
 import { isSupabaseConfigured } from './utils/supabaseClient';
 import {
   fetchRegistrations,
@@ -32,10 +33,21 @@ import {
   subscribeToRegistrations,
 } from './utils/registrationService';
 
-function getViewMode(): 'controller' | 'projector' | 'register' | 'kiosk' | null {
+type ViewMode = 'admin' | 'stage' | 'controller' | 'projector' | 'kiosk' | 'register';
+
+function getViewMode(): ViewMode | null {
   if (typeof window === 'undefined') return null;
   const v = new URLSearchParams(window.location.search).get('view');
-  if (v === 'controller' || v === 'projector' || v === 'register' || v === 'kiosk') return v;
+  if (
+    v === 'admin' ||
+    v === 'stage' ||
+    v === 'controller' ||
+    v === 'projector' ||
+    v === 'kiosk' ||
+    v === 'register'
+  ) {
+    return v;
+  }
   return null;
 }
 
@@ -43,16 +55,47 @@ export function App() {
   const viewMode = useMemo(() => getViewMode(), []);
 
   if (viewMode === 'controller') {
-    return <HostControllerView />;
-  }
-  if (viewMode === 'register') {
-    return <RegistrationMobileView />;
+    return (
+      <AdminAuthGate
+        title="Host Remote Controller"
+        subtitle="Sign in with your organizer account to control the live raffle stage."
+      >
+        <HostControllerView />
+      </AdminAuthGate>
+    );
   }
   if (viewMode === 'kiosk') {
-    return <RegistrationKioskView />;
+    return (
+      <AdminAuthGate
+        title="Usher Check-In Kiosk"
+        subtitle="Sign in with your organizer account to check in walk-in guests."
+      >
+        <RegistrationKioskView />
+      </AdminAuthGate>
+    );
+  }
+  if (viewMode === 'projector') {
+    return (
+      <AdminAuthGate
+        title="Clean Projector Display"
+        subtitle="Sign in once to unlock the synchronized projector feed."
+      >
+        <MainStageApp isProjector />
+      </AdminAuthGate>
+    );
+  }
+  if (viewMode === 'admin' || viewMode === 'stage') {
+    return (
+      <AdminAuthGate
+        title="Paskong Vonotec Stage"
+        subtitle="Sign in with your organizer account to run the live raffle stage."
+      >
+        <MainStageApp isProjector={false} />
+      </AdminAuthGate>
+    );
   }
 
-  return <MainStageApp isProjector={viewMode === 'projector'} />;
+  return <RegistrationMobileView />;
 }
 
 function MainStageApp({ isProjector }: { isProjector: boolean }) {
