@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import confetti from 'canvas-confetti';
+import QRCode from 'qrcode';
 import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  Clock,
+  Download,
   Lock,
   Sparkles,
   Ticket,
@@ -16,10 +19,12 @@ import { isSupabaseConfigured } from '../utils/supabaseClient';
 import {
   RegistrationRecord,
   fetchRegistrationOpen,
+  getGuestPassStatus,
   registerAttendee,
   subscribeToRegistrationStatus,
-  verifyGuestPassExists,
 } from '../utils/registrationService';
+import { formatQrPayload } from '../utils/gateScanner';
+import { downloadPartyPassPng } from '../utils/passImage';
 import { STORAGE_KEYS, loadFromStorage, saveToStorage } from '../utils/storage';
 
 const GUEST_PASS_KEY = `${STORAGE_KEYS.settings}_guest_pass_v1`;
@@ -35,8 +40,28 @@ export const RegistrationMobileView: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [registrationOpen, setRegistrationOpen] = useState(true);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [downloadingPng, setDownloadingPng] = useState(false);
 
   const supabaseReady = isSupabaseConfigured();
+
+  useEffect(() => {
+    if (!savedPass?.id) {
+      setQrDataUrl(null);
+      return;
+    }
+    let cancelled = false;
+    void QRCode.toDataURL(formatQrPayload(savedPass.id), {
+      width: 360,
+      margin: 1,
+      color: { dark: '#0e1f38', light: '#ffffff' },
+    }).then((url) => {
+      if (!cancelled) setQrDataUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [savedPass?.id]);
 
   useEffect(() => {
     if (!supabaseReady) return;
@@ -59,24 +84,44 @@ export const RegistrationMobileView: React.FC = () => {
     }
   }, [savedPass]);
 
-  // If the organizer deleted this guest from Kiosk/Supabase, clear their stale local pass
+  // Sync pass existence & door check-in status with Supabase; clear stale local pass if deleted
   useEffect(() => {
     if (!supabaseReady || !savedPass?.id) return;
     let cancelled = false;
-    void verifyGuestPassExists(savedPass.id).then((exists) => {
-      if (!cancelled && !exists) {
+
+    const checkStatus = async () => {
+      const { exists, doorCheckedInAt } = await getGuestPassStatus(savedPass.id);
+      if (cancelled) return;
+      if (!exists) {
         setSavedPass(null);
         try {
           window.localStorage.removeItem(GUEST_PASS_KEY);
         } catch {
           // Ignore storage errors
         }
+        return;
       }
-    });
+      if (doorCheckedInAt && !savedPass.door_checked_in_at) {
+        setSavedPass((prev) => (prev ? { ...prev, door_checked_in_at: doorCheckedInAt } : prev));
+        confetti({
+          particleCount: 80,
+          spread: 75,
+          origin: { y: 0.6 },
+          colors: ['#10b981', '#fbbf24', '#ffffff'],
+        });
+      }
+    };
+
+    void checkStatus();
+    const timer = window.setInterval(() => {
+      void checkStatus();
+    }, 8000);
+
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
     };
-  }, [supabaseReady, savedPass?.id, showForm]);
+  }, [supabaseReady, savedPass?.id, savedPass?.door_checked_in_at, showForm]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -174,10 +219,20 @@ export const RegistrationMobileView: React.FC = () => {
         )}
 
         {savedPass ? (
-          /* Digital Raffle Pass */
-          <div className="rounded-2xl border border-amber-300/40 bg-slate-900/90 p-7 sm:p-8 shadow-2xl backdrop-blur-xl space-y-6 text-center">
-            <div className="mx-auto w-14 h-14 rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center">
-              <CheckCircle2 className="w-8 h-8 text-emerald-300" />
+          /* Official Christmas Party QR Pass */
+          <div className="rounded-2xl border border-amber-300/40 bg-slate-900/90 p-7 sm:p-8 shadow-2xl backdrop-blur-xl space-y-5 text-center">
+            <div className="flex items-center justify-center gap-2">
+              {savedPass.door_checked_in_at ? (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-xs font-bold text-emerald-300">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Checked In at Door
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-xs font-bold text-amber-200">
+                  <Clock className="w-3.5 h-3.5" />
+                  Pending Door Scan
+                </span>
+              )}
             </div>
 
             <div className="space-y-1">
@@ -196,13 +251,42 @@ export const RegistrationMobileView: React.FC = () => {
               )}
             </div>
 
+            {qrDataUrl && (
+              <div className="mx-auto w-fit p-3 rounded-2xl bg-white shadow-lg">
+                <img
+                  src={qrDataUrl}
+                  alt={`QR Pass for ${savedPass.full_name}`}
+                  className="w-44 h-44 sm:w-48 sm:h-48 block"
+                />
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={downloadingPng}
+              onClick={async () => {
+                setDownloadingPng(true);
+                try {
+                  await downloadPartyPassPng(savedPass);
+                } finally {
+                  setDownloadingPng(false);
+                }
+              }}
+              className="vonotec-festive-btn w-full py-3 rounded-xl font-display font-bold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <Download className="w-4 h-4" />
+              <span>{downloadingPng ? 'Preparing PNG...' : 'Save Pass as PNG'}</span>
+            </button>
+
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 px-4 py-3 text-xs text-slate-300 space-y-1">
               <p className="font-semibold text-white flex items-center justify-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                Welcome to Paskong Vonotec!
+                {savedPass.door_checked_in_at
+                  ? 'Verified! You are in the raffle pool.'
+                  : 'Present this QR at the door to enter the raffle'}
               </p>
               <p className="text-slate-400">
-                You&apos;re all checked in for tonight&apos;s Christmas celebration. Checked in at{' '}
+                Registered at{' '}
                 {new Date(savedPass.created_at).toLocaleTimeString([], {
                   hour: '2-digit',
                   minute: '2-digit',

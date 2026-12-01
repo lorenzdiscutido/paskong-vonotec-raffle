@@ -10,6 +10,7 @@ export interface RegistrationRecord {
   contact_number: string | null;
   device_id?: string | null;
   source: RegistrationSource;
+  door_checked_in_at?: string | null;
   created_at: string;
 }
 
@@ -167,6 +168,7 @@ export async function registerAttendee(
         contact_number: contactNumber,
         device_id: null,
         source: input.source,
+        door_checked_in_at: input.source === 'kiosk' ? new Date().toISOString() : null,
       })
       .select()
       .single();
@@ -277,6 +279,24 @@ export async function verifyGuestPassExists(id: string): Promise<boolean> {
   const { data, error } = await client.rpc('check_guest_pass', { p_id: id });
   if (error) return true;
   return Boolean(data);
+}
+
+export async function getGuestPassStatus(id: string): Promise<{
+  exists: boolean;
+  doorCheckedInAt: string | null;
+}> {
+  const client = getSupabaseClient();
+  if (!client || !id) return { exists: true, doorCheckedInAt: null };
+  const { data, error } = await client.rpc('get_guest_pass_status', { p_id: id });
+  if (error) return { exists: true, doorCheckedInAt: null };
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | { exists_in_db?: boolean; door_checked_in_at?: string | null }
+    | undefined;
+  if (!row) return { exists: true, doorCheckedInAt: null };
+  return {
+    exists: Boolean(row.exists_in_db),
+    doorCheckedInAt: row.door_checked_in_at ?? null,
+  };
 }
 
 export async function fetchRegistrations(): Promise<{
@@ -502,13 +522,19 @@ export function findSuspiciousDuplicateIds(records: RegistrationRecord[]): Map<s
 /**
  * Merges cloud registrations into the local Participant pool without
  * duplicating existing entries or overwriting active/won/absent status.
- * Also removes stale `reg_*` entries that were deleted from Supabase.
+ * Also removes stale `reg_*` entries that were deleted from Supabase
+ * (or not yet verified at the door when `verifiedOnly` is true).
  */
 export function mergeRegistrationsIntoParticipants(
   existing: Participant[],
-  registrations: RegistrationRecord[]
+  registrations: RegistrationRecord[],
+  options?: { verifiedOnly?: boolean }
 ): { merged: Participant[]; addedCount: number; removedCount: number } {
-  const validRegIds = new Set(registrations.map((r) => `reg_${r.id}`));
+  const verifiedOnly = options?.verifiedOnly ?? false;
+  const eligibleRegs = verifiedOnly
+    ? registrations.filter((r) => Boolean(r.door_checked_in_at))
+    : registrations;
+  const validRegIds = new Set(eligibleRegs.map((r) => `reg_${r.id}`));
   const kept: Participant[] = [];
   let removedCount = 0;
 
@@ -529,7 +555,7 @@ export function mergeRegistrationsIntoParticipants(
   }
 
   const additions: Participant[] = [];
-  for (const reg of registrations) {
+  for (const reg of eligibleRegs) {
     const regId = `reg_${reg.id}`;
     const nameKey = normalizeNameKey(reg.full_name);
     if (byRegId.has(regId) || byName.has(nameKey)) {

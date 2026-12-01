@@ -174,4 +174,33 @@ describe('registrationService', () => {
     expect(flagged.has('r-name-2')).toBe(true);
     expect(flagged.has('r-clean')).toBe(false);
   });
+
+  it('excludes unverified guests when verifiedOnly is enabled', () => {
+    const cloudRecords: RegistrationRecord[] = [
+      {
+        id: 'u-1',
+        full_name: 'Verified Guest',
+        email: 'v@vonotec.com',
+        contact_number: null,
+        source: 'mobile',
+        door_checked_in_at: '2026-12-01T10:00:00Z',
+        created_at: '2026-12-01T09:00:00Z',
+      },
+      {
+        id: 'u-2',
+        full_name: 'Unscanned Guest',
+        email: 'u@vonotec.com',
+        contact_number: null,
+        source: 'mobile',
+        door_checked_in_at: null,
+        created_at: '2026-12-01T09:05:00Z',
+      },
+    ];
+    const { merged, addedCount } = mergeRegistrationsIntoParticipants([], cloudRecords, {
+      verifiedOnly: true,
+    });
+    expect(addedCount).toBe(1);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].name).toBe('Verified Guest');
+  });
 });

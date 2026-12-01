@@ -1,0 +1,177 @@
+import QRCode from 'qrcode';
+import { formatQrPayload } from './gateScanner';
+import { RegistrationRecord } from './registrationService';
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number | number[]
+): void {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+}
+
+/**
+ * Renders the guest's Official Christmas Party Pass with QR code to a crisp PNG
+ * and triggers a browser download so they can show it offline at the venue door.
+ */
+export async function downloadPartyPassPng(pass: RegistrationRecord): Promise<void> {
+  const scale = 2;
+  const W = 540;
+  const H = 840;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W * scale;
+  canvas.height = H * scale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.scale(scale, scale);
+
+  // Outer festive dark navy backdrop
+  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+  bgGrad.addColorStop(0, '#0b1528');
+  bgGrad.addColorStop(0.55, '#122645');
+  bgGrad.addColorStop(1, '#1c1222');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Inner ticket card
+  const pad = 28;
+  const cardX = pad;
+  const cardY = pad;
+  const cardW = W - pad * 2;
+  const cardH = H - pad * 2;
+
+  ctx.save();
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 28);
+  ctx.fillStyle = '#0f1c33';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+  ctx.stroke();
+  ctx.restore();
+
+  // Top crimson/gold accent bar
+  ctx.save();
+  drawRoundedRect(ctx, cardX, cardY, cardW, 12, [28, 28, 0, 0]);
+  const barGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY);
+  barGrad.addColorStop(0, '#d63f22');
+  barGrad.addColorStop(0.5, '#fbbf24');
+  barGrad.addColorStop(1, '#d63f22');
+  ctx.fillStyle = barGrad;
+  ctx.fill();
+  ctx.restore();
+
+  // White Vonotec logo pill
+  const pillW = 148;
+  const pillH = 42;
+  const pillX = W / 2 - pillW / 2;
+  const pillY = cardY + 34;
+  drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 21);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+
+  try {
+    const logo = await loadImage('/vonotec-logo.png');
+    const maxLogoW = 110;
+    const maxLogoH = 26;
+    const ratio = Math.min(maxLogoW / logo.width, maxLogoH / logo.height);
+    const drawW = logo.width * ratio;
+    const drawH = logo.height * ratio;
+    ctx.drawImage(logo, W / 2 - drawW / 2, pillY + (pillH - drawH) / 2, drawW, drawH);
+  } catch {
+    ctx.fillStyle = '#18355e';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('VONOTEC', W / 2, pillY + 27);
+  }
+
+  // Event Title & Pass Badge
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#fbbf24';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillText('OFFICIAL CHRISTMAS PARTY PASS', W / 2, pillY + 76);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 30px Georgia, serif';
+  ctx.fillText('PASKONG VONOTEC 2026', W / 2, pillY + 114);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '13px sans-serif';
+  ctx.fillText('Standing Tall Together: A Christmas of Gratitude', W / 2, pillY + 140);
+
+  // Guest Name & Contact
+  const infoY = pillY + 188;
+  ctx.fillStyle = '#fde68a';
+  ctx.font = 'bold 26px Georgia, serif';
+  ctx.fillText(pass.full_name, W / 2, infoY, cardW - 48);
+
+  const contactLine = [pass.email, pass.contact_number].filter(Boolean).join('  •  ');
+  if (contactLine) {
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '14px sans-serif';
+    ctx.fillText(contactLine, W / 2, infoY + 28, cardW - 48);
+  }
+
+  // Perforated divider
+  const divY = infoY + 62;
+  ctx.save();
+  ctx.setLineDash([7, 7]);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cardX + 24, divY);
+  ctx.lineTo(cardX + cardW - 24, divY);
+  ctx.stroke();
+  ctx.restore();
+
+  // QR Code inside crisp white frame
+  const qrSize = 240;
+  const qrBoxSize = qrSize + 28;
+  const qrBoxX = W / 2 - qrBoxSize / 2;
+  const qrBoxY = divY + 34;
+
+  drawRoundedRect(ctx, qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 20);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+
+  const qrPayload = formatQrPayload(pass.id);
+  const qrDataUrl = await QRCode.toDataURL(qrPayload, {
+    width: qrSize * 2,
+    margin: 1,
+    color: { dark: '#0e1f38', light: '#ffffff' },
+  });
+  const qrImg = await loadImage(qrDataUrl);
+  ctx.drawImage(qrImg, qrBoxX + 14, qrBoxY + 14, qrSize, qrSize);
+
+  // Footer instructions
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText('Present this QR code at the venue entrance', W / 2, qrBoxY + qrBoxSize + 36);
+
+  ctx.fillStyle = '#64748b';
+  ctx.font = '11px monospace';
+  ctx.fillText(qrPayload, W / 2, qrBoxY + qrBoxSize + 60);
+
+  const link = document.createElement('a');
+  const safeSlug = pass.full_name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  link.download = `paskong-vonotec-pass-${safeSlug || 'guest'}.png`;
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+}

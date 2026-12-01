@@ -25,6 +25,7 @@ import { HostControllerView } from './components/HostControllerView';
 import { ClimbDurationInput } from './components/ClimbDurationInput';
 import { RegistrationMobileView } from './components/RegistrationMobileView';
 import { RegistrationKioskView } from './components/RegistrationKioskView';
+import { GateScannerView } from './components/GateScannerView';
 import { AdminAuthGate } from './components/AdminAuthGate';
 import { isSupabaseConfigured } from './utils/supabaseClient';
 import {
@@ -33,7 +34,7 @@ import {
   subscribeToRegistrations,
 } from './utils/registrationService';
 
-type ViewMode = 'admin' | 'stage' | 'controller' | 'projector' | 'kiosk' | 'register';
+type ViewMode = 'admin' | 'stage' | 'controller' | 'projector' | 'kiosk' | 'scanner' | 'register';
 
 function getViewMode(): ViewMode | null {
   if (typeof window === 'undefined') return null;
@@ -44,6 +45,7 @@ function getViewMode(): ViewMode | null {
     v === 'controller' ||
     v === 'projector' ||
     v === 'kiosk' ||
+    v === 'scanner' ||
     v === 'register'
   ) {
     return v;
@@ -71,6 +73,16 @@ export function App() {
         subtitle="Sign in with your organizer account to check in walk-in guests."
       >
         <RegistrationKioskView />
+      </AdminAuthGate>
+    );
+  }
+  if (viewMode === 'scanner') {
+    return (
+      <AdminAuthGate
+        title="Door QR Gate Scanner"
+        subtitle="Sign in with your organizer account to scan guest QR passes at the entrance."
+      >
+        <GateScannerView />
       </AdminAuthGate>
     );
   }
@@ -202,7 +214,8 @@ function MainStageApp({ isProjector }: { isProjector: boolean }) {
       setParticipants((prev) => {
         const { merged, addedCount, removedCount } = mergeRegistrationsIntoParticipants(
           prev,
-          records
+          records,
+          { verifiedOnly: true }
         );
         return addedCount > 0 || removedCount > 0 ? merged : prev;
       });

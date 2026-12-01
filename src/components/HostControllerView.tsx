@@ -113,7 +113,8 @@ export const HostControllerView: React.FC = () => {
       if (cancelled || error) return;
       const { merged, addedCount, removedCount } = mergeRegistrationsIntoParticipants(
         stateRef.current.participants,
-        records
+        records,
+        { verifiedOnly: true }
       );
       if (addedCount > 0 || removedCount > 0) {
         stateRef.current = { ...stateRef.current, participants: merged };

@@ -13,6 +13,7 @@ import {
   PlayCircle,
   Plus,
   Projector,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Settings2,
@@ -1282,6 +1283,15 @@ export const ManageModal: React.FC<ManageModalProps> = ({
                     <Tablet className="w-3.5 h-3.5" /> Usher Kiosk
                     <ExternalLink className="w-3 h-3" />
                   </a>
+                  <a
+                    href="?view=scanner"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-emerald-200 text-xs font-semibold flex items-center gap-1.5 transition"
+                  >
+                    <QrCode className="w-3.5 h-3.5" /> Gate Scanner
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
                   {isSupabaseConfigured() && (
                     <>
                       <button
@@ -1336,17 +1346,24 @@ export const ManageModal: React.FC<ManageModalProps> = ({
                           }
                           const { addedCount, removedCount } = mergeRegistrationsIntoParticipants(
                             participants,
-                            records
+                            records,
+                            { verifiedOnly: true }
                           );
                           if (addedCount > 0 || removedCount > 0) {
                             setParticipants(
-                              (prev) => mergeRegistrationsIntoParticipants(prev, records).merged
+                              (prev) =>
+                                mergeRegistrationsIntoParticipants(prev, records, {
+                                  verifiedOnly: true,
+                                }).merged
                             );
                           }
+                          const verifiedCount = records.filter((r) =>
+                            Boolean(r.door_checked_in_at)
+                          ).length;
                           setCloudSyncFeedback(
                             addedCount > 0 || removedCount > 0
-                              ? `Synced (+${addedCount} added, -${removedCount} removed · ${records.length} cloud total).`
-                              : `All ${records.length} cloud registrations are already in the pool.`
+                              ? `Synced (+${addedCount} added, -${removedCount} removed · ${verifiedCount}/${records.length} door-verified).`
+                              : `All ${verifiedCount} door-verified guest(s) (${records.length} registered) are in the pool.`
                           );
                         }}
                         className="px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50"
@@ -1366,10 +1383,12 @@ export const ManageModal: React.FC<ManageModalProps> = ({
                             setCloudSyncFeedback(`Sync error: ${error}`);
                             return;
                           }
-                          const onlyCloud = mergeRegistrationsIntoParticipants([], records).merged;
+                          const onlyCloud = mergeRegistrationsIntoParticipants([], records, {
+                            verifiedOnly: true,
+                          }).merged;
                           setParticipants(onlyCloud);
                           setCloudSyncFeedback(
-                            `Loaded ${onlyCloud.length} registered guest(s) only (demo roster cleared).`
+                            `Loaded ${onlyCloud.length} door-verified guest(s) only (demo roster cleared).`
                           );
                         }}
                         className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-emerald-500/40 text-emerald-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50"

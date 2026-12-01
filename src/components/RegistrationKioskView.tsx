@@ -212,6 +212,13 @@ export const RegistrationKioskView: React.FC = () => {
             <span>{records.length} Registered</span>
           </div>
           <a
+            href="?view=scanner"
+            className="px-3 py-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-xs font-semibold text-emerald-200 flex items-center gap-1.5 transition"
+          >
+            <span>Gate Scanner</span>
+            <ExternalLink className="w-3 h-3" />
+          </a>
+          <a
             href="?view=admin"
             className="px-3 py-1.5 rounded-full bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-xs font-semibold text-sky-200 flex items-center gap-1.5 transition"
           >
@@ -415,6 +422,15 @@ export const RegistrationKioskView: React.FC = () => {
                             <Tablet className="w-2.5 h-2.5" />
                           )}
                           {rec.source === 'mobile' ? 'Phone' : 'Kiosk'}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                            rec.door_checked_in_at
+                              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/25'
+                              : 'bg-slate-800 text-slate-400 border border-slate-700'
+                          }`}
+                        >
+                          {rec.door_checked_in_at ? 'Door Verified' : 'Pending Door Scan'}
                         </span>
                       </div>
                       {contactMeta && (

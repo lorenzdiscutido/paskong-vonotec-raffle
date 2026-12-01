@@ -66,11 +66,15 @@ create table if not exists public.registrations (
   contact_number text,
   device_id text,
   source text not null default 'mobile' check (source in ('mobile', 'kiosk')),
+  door_checked_in_at timestamptz,
   created_at timestamptz not null default now()
 );
 
 alter table public.registrations
   add column if not exists device_id text;
+
+alter table public.registrations
+  add column if not exists door_checked_in_at timestamptz;
 
 create unique index if not exists registrations_unique_name_idx
   on public.registrations (lower(trim(full_name)));
@@ -211,6 +215,81 @@ as $$
 $$;
 
 grant execute on function public.check_guest_pass(uuid) to anon, authenticated;
+
+create or replace function public.get_guest_pass_status(p_id uuid)
+returns table (
+  exists_in_db boolean,
+  door_checked_in_at timestamptz
+)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    exists(select 1 from public.registrations where id = p_id) as exists_in_db,
+    (select r.door_checked_in_at from public.registrations r where r.id = p_id) as door_checked_in_at;
+$$;
+
+grant execute on function public.get_guest_pass_status(uuid) to anon, authenticated;
+
+create or replace function public.check_in_gate(p_id uuid)
+returns table (
+  outcome text,
+  id uuid,
+  full_name text,
+  email text,
+  contact_number text,
+  door_checked_in_at timestamptz
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_row public.registrations%rowtype;
+begin
+  if not public.is_admin() then
+    return query select 'forbidden'::text, null::uuid, null::text, null::text, null::text, null::timestamptz;
+    return;
+  end if;
+
+  select * into v_row
+  from public.registrations r
+  where r.id = p_id;
+
+  if not found then
+    return query select 'not_found'::text, null::uuid, null::text, null::text, null::text, null::timestamptz;
+    return;
+  end if;
+
+  if v_row.door_checked_in_at is not null then
+    return query select
+      'already_in'::text,
+      v_row.id,
+      v_row.full_name,
+      v_row.email,
+      v_row.contact_number,
+      v_row.door_checked_in_at;
+    return;
+  end if;
+
+  update public.registrations r
+  set door_checked_in_at = now()
+  where r.id = p_id
+  returning * into v_row;
+
+  return query select
+    'checked_in'::text,
+    v_row.id,
+    v_row.full_name,
+    v_row.email,
+    v_row.contact_number,
+    v_row.door_checked_in_at;
+end;
+$$;
+
+grant execute on function public.check_in_gate(uuid) to authenticated;
 
 -- 5. Enable Realtime updates for the Raffle Stage, Usher Kiosk, and Pause/Reopen toggle
 do $$
