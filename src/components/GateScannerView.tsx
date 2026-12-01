@@ -70,6 +70,19 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
     setQueueCount(remaining);
     if (syncedCount > 0) {
       void refreshRoster();
+      if (remaining === 0) {
+        setLastResult((prev) =>
+          prev?.outcome === 'queued'
+            ? {
+                ...prev,
+                outcome: 'checked_in',
+                fullName:
+                  prev.fullName ??
+                  `${syncedCount} Queued Pass${syncedCount > 1 ? 'es' : ''} Synced`,
+              }
+            : prev
+        );
+      }
     }
   }, [supabaseReady, refreshRoster]);
 
