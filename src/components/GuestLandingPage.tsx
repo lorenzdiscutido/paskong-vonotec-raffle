@@ -66,7 +66,7 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
       />
 
       {/* Header Bar */}
-      <header className="relative z-10 max-w-5xl mx-auto w-full px-5 pt-5 pb-2 flex items-center gap-3">
+      <header className="relative z-10 max-w-6xl mx-auto w-full px-6 sm:px-10 pt-7 pb-3 flex items-center gap-3.5">
         <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-white/95 shadow-sm shrink-0">
           <img
             src={cfg.logoUrl}
@@ -86,9 +86,9 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
       </header>
 
       {/* Main 2-Column Hero */}
-      <main className="relative z-10 max-w-5xl mx-auto w-full px-5 py-8 sm:py-10 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+      <main className="relative z-10 max-w-6xl mx-auto w-full px-6 sm:px-10 py-12 sm:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-center">
         {/* Left Column */}
-        <div className="lg:col-span-7 space-y-5">
+        <div className="lg:col-span-7 space-y-6">
           <div className="inline-flex items-center gap-2 text-xs font-bold tracking-[0.16em] uppercase text-amber-300">
             <span className="w-2 h-2 rounded-full bg-amber-400" />
             <span>{cfg.tagline}</span>
@@ -116,7 +116,7 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
           </div>
 
           {/* Primary Sign-In CTA + Instruction */}
-          <div className="pt-1 space-y-2.5">
+          <div className="pt-2 space-y-3.5">
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -172,14 +172,14 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
       </main>
 
       {/* 4-Card Event Details Strip */}
-      <section className="relative z-10 max-w-5xl mx-auto w-full px-5 pb-10">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <section className="relative z-10 max-w-6xl mx-auto w-full px-6 sm:px-10 pb-14">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
           {detailCards.map((card) => {
             const Icon = card.icon;
             return (
               <div
                 key={card.label}
-                className="bg-slate-900/80 border border-white/15 backdrop-blur-md rounded-2xl p-4 shadow-xl flex items-center gap-3.5"
+                className="bg-slate-900/80 border border-white/15 backdrop-blur-md rounded-2xl p-5 shadow-xl flex items-center gap-4"
               >
                 <div className="w-10 h-10 rounded-full bg-[#d63f22]/25 border border-amber-300/35 flex items-center justify-center shrink-0">
                   <Icon className="w-4 h-4 text-amber-300" />
@@ -188,7 +188,7 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
                   <div className="text-[10px] font-bold tracking-[0.14em] uppercase text-amber-200/75">
                     {card.label}
                   </div>
-                  <div className="text-xs sm:text-sm font-bold text-white truncate">
+                  <div className="text-sm font-bold text-white leading-snug">
                     {card.value}
                   </div>
                 </div>
@@ -199,8 +199,8 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
       </section>
 
       {/* Bottom Sponsors Footer */}
-      <footer className="relative z-10 border-t border-white/10 bg-slate-950/70 backdrop-blur-md py-6 px-5">
-        <div className="max-w-5xl mx-auto flex flex-col items-center gap-3.5 text-center">
+      <footer className="relative z-10 border-t border-white/10 bg-slate-950/70 backdrop-blur-md py-8 px-6 sm:px-10">
+        <div className="max-w-6xl mx-auto flex flex-col items-center gap-4 text-center">
           <div className="text-[10px] font-bold tracking-[0.2em] uppercase text-amber-200/70">
             Sponsors &amp; Partners
           </div>

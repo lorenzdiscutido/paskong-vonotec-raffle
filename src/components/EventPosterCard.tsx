@@ -10,7 +10,7 @@ export const EventPosterCard: React.FC<EventPosterCardProps> = ({ className = ''
 
   return (
     <div
-      className={`w-full max-w-[330px] aspect-[4/5] rounded-3xl overflow-hidden shadow-[0_24px_60px_-12px_rgba(0,0,0,0.7)] relative bg-[#0e1f38] border border-amber-300/35 flex flex-col justify-between p-6 text-white ${className}`}
+      className={`w-full max-w-[350px] aspect-[4/5] rounded-3xl overflow-hidden shadow-[0_24px_60px_-12px_rgba(0,0,0,0.7)] relative bg-[#0e1f38] border border-amber-300/35 flex flex-col justify-between p-7 sm:p-8 text-white ${className}`}
     >
       <img
         src={cfg.posterImageUrl}

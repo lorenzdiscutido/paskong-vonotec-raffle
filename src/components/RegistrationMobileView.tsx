@@ -98,10 +98,10 @@ export const RegistrationMobileView: React.FC = () => {
   }
 
   return (
-    <div className="relative min-h-screen w-full overflow-x-hidden touch-pan-y bg-slate-950 text-slate-100 flex flex-col items-center justify-center px-4 py-8">
+    <div className="relative min-h-screen w-full overflow-x-hidden touch-pan-y bg-slate-950 text-slate-100 flex flex-col items-center justify-center px-6 sm:px-10 py-10 sm:py-14">
       <AnimatedWinterBackdrop theme="christmas" />
 
-      <div className="relative z-10 w-full max-w-4xl space-y-6">
+      <div className="relative z-10 w-full max-w-5xl space-y-8">
         <div className="flex justify-start">
           <button
             type="button"
@@ -113,16 +113,16 @@ export const RegistrationMobileView: React.FC = () => {
           </button>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
           {/* Left Side: Event Poster */}
           <div className="lg:col-span-5 flex justify-center">
             <EventPosterCard />
           </div>
 
           {/* Right Side: Header + Registration Form / Party Pass */}
-          <div className="lg:col-span-7 w-full max-w-md mx-auto lg:max-w-none space-y-5">
+          <div className="lg:col-span-7 w-full max-w-md mx-auto lg:max-w-none space-y-6">
             {/* Header */}
-        <div className="text-center space-y-2">
+            <div className="text-center space-y-2.5">
           <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-slate-900/85 border border-amber-300/35 shadow-lg backdrop-blur-md">
             <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-white/95 shadow-sm">
               <img
@@ -155,7 +155,7 @@ export const RegistrationMobileView: React.FC = () => {
 
         {savedPass ? (
           /* Digital Raffle Pass */
-          <div className="rounded-2xl border border-amber-300/40 bg-slate-900/90 p-6 shadow-2xl backdrop-blur-xl space-y-5 text-center">
+          <div className="rounded-2xl border border-amber-300/40 bg-slate-900/90 p-7 sm:p-8 shadow-2xl backdrop-blur-xl space-y-6 text-center">
             <div className="mx-auto w-14 h-14 rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center">
               <CheckCircle2 className="w-8 h-8 text-emerald-300" />
             </div>
@@ -195,9 +195,9 @@ export const RegistrationMobileView: React.FC = () => {
           /* Registration Form */
           <form
             onSubmit={handleSubmit}
-            className="rounded-2xl border border-slate-700/80 bg-slate-900/90 p-6 shadow-2xl backdrop-blur-xl space-y-4"
+            className="rounded-2xl border border-slate-700/80 bg-slate-900/90 p-7 sm:p-8 shadow-2xl backdrop-blur-xl space-y-5"
           >
-            <div className="space-y-1">
+            <div className="space-y-2">
               <label
                 htmlFor="guest-full-name"
                 className="block text-xs font-bold uppercase tracking-wider text-slate-300"
@@ -212,18 +212,18 @@ export const RegistrationMobileView: React.FC = () => {
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="e.g. Juan Dela Cruz"
                 autoComplete="name"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
               />
             </div>
 
-            <div className="rounded-xl border border-slate-700/80 bg-slate-950/70 px-3.5 py-2.5 text-xs text-slate-300">
+            <div className="rounded-xl border border-slate-700/80 bg-slate-950/70 px-4 py-3 text-xs leading-relaxed text-slate-300">
               Provide <strong className="text-amber-200">at least one</strong> verified contact
               below (<span className="text-rose-400">*</span> Email or Mobile Number). One entry per
               person and device.
             </div>
 
             {!registrationOpen && (
-              <div className="rounded-xl border border-amber-400/40 bg-amber-950/60 px-3.5 py-2.5 text-xs text-amber-200 flex items-start gap-2">
+              <div className="rounded-xl border border-amber-400/40 bg-amber-950/60 px-4 py-3 text-xs leading-relaxed text-amber-200 flex items-start gap-2.5">
                 <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
                 <span>
                   Public check-in is currently paused by the event host. Please check in at the
@@ -232,7 +232,7 @@ export const RegistrationMobileView: React.FC = () => {
               </div>
             )}
 
-            <div className="space-y-1">
+            <div className="space-y-2">
               <label
                 htmlFor="guest-email"
                 className="block text-xs font-bold uppercase tracking-wider text-slate-300"
@@ -247,11 +247,11 @@ export const RegistrationMobileView: React.FC = () => {
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="e.g. juan@email.com"
                 autoComplete="email"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
               />
             </div>
 
-            <div className="space-y-1">
+            <div className="space-y-2">
               <label
                 htmlFor="guest-contact"
                 className="block text-xs font-bold uppercase tracking-wider text-slate-300"
@@ -266,12 +266,12 @@ export const RegistrationMobileView: React.FC = () => {
                 onChange={(e) => setContactNumber(e.target.value)}
                 placeholder="e.g. 0917 123 4567"
                 autoComplete="tel"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
               />
             </div>
 
             {errorMsg && (
-              <div className="rounded-xl border border-rose-500/40 bg-rose-950/60 px-3.5 py-2.5 text-xs text-rose-200 flex items-start gap-2">
+              <div className="rounded-xl border border-rose-500/40 bg-rose-950/60 px-4 py-3 text-xs text-rose-200 flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-300" />
                 <span>{errorMsg}</span>
               </div>
@@ -280,7 +280,7 @@ export const RegistrationMobileView: React.FC = () => {
             <button
               type="submit"
               disabled={submitting || !supabaseReady || !registrationOpen}
-              className="vonotec-festive-btn w-full py-3 rounded-xl font-display font-bold text-base flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className="vonotec-festive-btn mt-1 w-full py-3.5 rounded-xl font-display font-bold text-base flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <UserCheck className="w-5 h-5" />
               <span>
