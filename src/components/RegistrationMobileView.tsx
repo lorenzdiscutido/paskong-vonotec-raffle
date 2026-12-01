@@ -96,8 +96,8 @@ export const RegistrationMobileView: React.FC = () => {
         setSavedPass(null);
         try {
           window.localStorage.removeItem(GUEST_PASS_KEY);
-        } catch {
-          // Ignore storage errors
+        } catch (err) {
+          console.warn('[storage] Failed to remove stale guest pass:', err);
         }
         return;
       }

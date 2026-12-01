@@ -128,13 +128,13 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
     if (instance) {
       try {
         await instance.stop();
-      } catch {
-        // Ignore stop errors if already stopped
+      } catch (err) {
+        console.warn('[gateScanner] Failed to stop camera:', err);
       }
       try {
         instance.clear();
-      } catch {
-        // Ignore clear errors
+      } catch (err) {
+        console.warn('[gateScanner] Failed to clear scanner:', err);
       }
     }
   }, []);

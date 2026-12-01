@@ -158,6 +158,7 @@ function MainStageApp({
   const [currentBatch, setCurrentBatch] = useState<PullResult[]>([]);
   const [revealIndex, setRevealIndex] = useState(0);
   const [sequenceKey, setSequenceKey] = useState(0);
+  const stageRootRef = useRef<HTMLDivElement | null>(null);
   const [skipNonce, setSkipNonce] = useState(0);
   const [wishCaption, setWishCaption] = useState('');
 
@@ -467,6 +468,7 @@ function MainStageApp({
     if (stage !== 'racing') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (stageRootRef.current && stageRootRef.current.getClientRects().length === 0) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         handleSkipRace();
@@ -668,6 +670,7 @@ function MainStageApp({
 
   return (
     <div
+      ref={stageRootRef}
       className={`relative overflow-hidden select-none ${
         embeddedInPortal ? 'w-full h-full' : 'w-screen h-screen'
       }`}

@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
 import { AlertCircle, ArrowLeft, Lock, LogIn } from 'lucide-react';
 import { AnimatedWinterBackdrop } from './AnimatedWinterBackdrop';
 import { getSupabaseClient } from '../utils/supabaseClient';
@@ -14,6 +15,10 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({ title, subtitle, c
   const client = getSupabaseClient();
   const [checking, setChecking] = useState<boolean>(Boolean(client));
   const [authorized, setAuthorized] = useState<boolean>(!client);
+  const authorizedRef = useRef(authorized);
+  useEffect(() => {
+    authorizedRef.current = authorized;
+  }, [authorized]);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -22,51 +27,71 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({ title, subtitle, c
   useEffect(() => {
     if (!client) return;
     let active = true;
+    const deferredTimers: number[] = [];
 
-    const verifySession = async () => {
+    const verifySession = async (sessionOverride?: Session | null) => {
       setChecking(true);
-      const {
-        data: { session },
-      } = await client.auth.getSession();
+      try {
+        const session =
+          sessionOverride !== undefined
+            ? sessionOverride
+            : (await client.auth.getSession()).data.session;
 
-      if (!active) return;
+        if (!active) return;
 
-      if (!session) {
-        setAuthorized(false);
-        setChecking(false);
-        return;
+        if (!session) {
+          setAuthorized(false);
+          return;
+        }
+
+        const ok = await checkIsAdmin();
+        if (!active) return;
+
+        if (ok) {
+          setAuthorized(true);
+          setErrorMsg(null);
+        } else {
+          await signOutAdmin();
+          if (!active) return;
+          setAuthorized(false);
+          setErrorMsg('This account is not authorized as an event admin. Contact the organizer.');
+        }
+      } finally {
+        if (active) {
+          setChecking(false);
+          setSubmitting(false);
+        }
       }
-
-      const ok = await checkIsAdmin();
-      if (!active) return;
-
-      if (ok) {
-        setAuthorized(true);
-        setErrorMsg(null);
-      } else {
-        await signOutAdmin();
-        setAuthorized(false);
-        setErrorMsg('This account is not authorized as an event admin. Contact the organizer.');
-      }
-      setChecking(false);
     };
 
     void verifySession();
 
     const {
       data: { subscription },
-    } = client.auth.onAuthStateChange((_event, session) => {
+    } = client.auth.onAuthStateChange((event, session) => {
       if (!active) return;
       if (!session) {
         setAuthorized(false);
         setChecking(false);
+        setSubmitting(false);
         return;
       }
-      void verifySession();
+      if (event === 'TOKEN_REFRESHED' && authorizedRef.current) {
+        return;
+      }
+      const timerId = window.setTimeout(() => {
+        if (active) {
+          void verifySession(session);
+        }
+      }, 0);
+      deferredTimers.push(timerId);
     });
 
     return () => {
       active = false;
+      for (const id of deferredTimers) {
+        window.clearTimeout(id);
+      }
       subscription.unsubscribe();
     };
   }, [client]);
@@ -91,18 +116,6 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({ title, subtitle, c
       setErrorMsg(error.message || 'Invalid email or password.');
       return;
     }
-
-    const ok = await checkIsAdmin();
-    setSubmitting(false);
-
-    if (!ok) {
-      await signOutAdmin();
-      setAuthorized(false);
-      setErrorMsg('This account is not authorized as an event admin. Contact the organizer.');
-      return;
-    }
-
-    setAuthorized(true);
   };
 
   return (

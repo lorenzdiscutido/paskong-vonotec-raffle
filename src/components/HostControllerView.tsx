@@ -118,7 +118,7 @@ export const HostControllerView: React.FC<HostControllerViewProps> = ({ embedded
       const { merged, addedCount, removedCount } = mergeRegistrationsIntoParticipants(
         stateRef.current.participants,
         records,
-        { verifiedOnly: true }
+        { verifiedOnly: stateRef.current.settings.rafflePoolMode !== 'all_registered' }
       );
       if (addedCount > 0 || removedCount > 0) {
         stateRef.current = { ...stateRef.current, participants: merged };
@@ -144,7 +144,7 @@ export const HostControllerView: React.FC<HostControllerViewProps> = ({ embedded
       unsubscribe();
       window.clearInterval(pollTimer);
     };
-  }, [stage]);
+  }, [stage, settings.rafflePoolMode]);
 
   const broadcastUpdate = (patch: {
     participants?: Participant[];

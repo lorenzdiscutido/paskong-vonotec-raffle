@@ -30,6 +30,7 @@ export const SplashRevealOverlay: React.FC<SplashRevealOverlayProps> = ({
   onCardUnveiled,
 }) => {
   const [revealedPullId, setRevealedPullId] = useState<string | null>(null);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
   const timersRef = useRef<number[]>([]);
   const unveiledPullIdRef = useRef<string | null>(null);
   const currentPull = results[currentIndex];
@@ -52,15 +53,17 @@ export const SplashRevealOverlay: React.FC<SplashRevealOverlayProps> = ({
       setRevealedPullId(pullId);
       onCardUnveiled?.();
 
-      confetti({
-        particleCount: 95,
-        spread: 80,
-        origin: { y: 0.55 },
-        colors:
-          theme === 'christmas'
-            ? ['#18355e', '#d63f22', '#fbbf24', '#fde68a', '#10b981', '#ffffff']
-            : ['#18355e', '#d63f22', '#38bdf8', '#fbbf24', '#ffffff'],
-      });
+      if (!overlayRef.current || overlayRef.current.getClientRects().length > 0) {
+        confetti({
+          particleCount: 95,
+          spread: 80,
+          origin: { y: 0.55 },
+          colors:
+            theme === 'christmas'
+              ? ['#18355e', '#d63f22', '#fbbf24', '#fde68a', '#10b981', '#ffffff']
+              : ['#18355e', '#d63f22', '#38bdf8', '#fbbf24', '#ffffff'],
+        });
+      }
     },
     [clearAllTimers, onCardUnveiled, theme]
   );
@@ -92,12 +95,22 @@ export const SplashRevealOverlay: React.FC<SplashRevealOverlayProps> = ({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (!overlayRef.current || overlayRef.current.getClientRects().length === 0) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const activeTag = activeEl?.tagName;
+      if (
+        activeTag === 'INPUT' ||
+        activeTag === 'TEXTAREA' ||
+        activeTag === 'SELECT' ||
+        activeEl?.isContentEditable
+      ) {
+        return;
+      }
       if (stage === 'reveal_single' && currentPullId) {
         if (e.key === 'Escape') {
           e.preventDefault();
           onSkipToEnd();
         } else if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight') {
-          const activeTag = document.activeElement?.tagName;
           if (activeTag === 'BUTTON' && e.key === 'Enter') return;
           e.preventDefault();
           if (phase === 'silhouette') {
@@ -108,7 +121,6 @@ export const SplashRevealOverlay: React.FC<SplashRevealOverlayProps> = ({
         }
       } else if (stage === 'summary_multi') {
         if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') {
-          const activeTag = document.activeElement?.tagName;
           if (activeTag === 'BUTTON' && e.key !== 'Escape') return;
           e.preventDefault();
           onCloseSummary();
@@ -131,6 +143,7 @@ export const SplashRevealOverlay: React.FC<SplashRevealOverlayProps> = ({
 
     return (
       <div
+        ref={overlayRef}
         onClick={() => {
           if (phase === 'silhouette') {
             triggerUnveil(currentPull.id);
@@ -138,7 +151,7 @@ export const SplashRevealOverlay: React.FC<SplashRevealOverlayProps> = ({
             onAdvanceSingle();
           }
         }}
-        className="fixed inset-0 z-30 flex flex-col justify-between p-6 md:p-10 bg-[#0e1f38] overflow-hidden cursor-pointer"
+        className="absolute inset-0 z-30 flex flex-col justify-between p-6 md:p-10 bg-[#0e1f38] overflow-hidden cursor-pointer"
       >
         <AnimatedWinterBackdrop theme={theme} accentHex="#fbbf24" dimLevel="normal" />
 
@@ -303,7 +316,10 @@ export const SplashRevealOverlay: React.FC<SplashRevealOverlayProps> = ({
   const sortedResults = [...results].sort((a, b) => a.finishRank - b.finishRank);
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col justify-between px-4 sm:px-8 py-6 bg-[#0e1f38] overflow-y-auto">
+    <div
+      ref={overlayRef}
+      className="absolute inset-0 z-30 flex flex-col justify-between px-4 sm:px-8 py-6 bg-[#0e1f38] overflow-y-auto"
+    >
       <AnimatedWinterBackdrop theme={theme} accentHex="#fbbf24" dimLevel="summary" />
 
       <div className="relative z-20 flex items-center justify-between max-w-6xl w-full mx-auto">

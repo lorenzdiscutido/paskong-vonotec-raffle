@@ -333,12 +333,14 @@ export async function deleteRegistration(id: string): Promise<{ ok: boolean; err
   return { ok: true };
 }
 
+let realtimeChannelSeq = 0;
+
 export function subscribeToRegistrations(onChange: () => void): () => void {
   const client = getSupabaseClient();
   if (!client) return () => {};
 
   const channel = client
-    .channel('registrations_realtime')
+    .channel(`registrations_realtime_${++realtimeChannelSeq}`)
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'registrations' },
@@ -404,7 +406,7 @@ export function subscribeToRegistrationStatus(onChange: (open: boolean) => void)
   if (!client) return () => {};
 
   const channel = client
-    .channel('app_settings_realtime')
+    .channel(`app_settings_realtime_${++realtimeChannelSeq}`)
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'app_settings', filter: 'key=eq.event' },

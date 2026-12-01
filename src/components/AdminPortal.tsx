@@ -104,9 +104,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ renderStage }) => {
       </nav>
 
       {/* Active Workspace */}
-      {activeTab === 'stage' ? (
-        <div className="relative flex-1 min-h-0 overflow-hidden">{renderStage()}</div>
-      ) : (
+      <div className={activeTab === 'stage' ? 'relative flex-1 min-h-0 overflow-hidden' : 'hidden'}>
+        {renderStage()}
+      </div>
+      {activeTab !== 'stage' && (
         <div className="relative flex-1 min-h-0 overflow-y-auto flex flex-col">
           {activeTab === 'attendees' && <RegistrationKioskView embedded />}
           {activeTab === 'scanner' && <GateScannerView embedded />}

@@ -1,8 +1,59 @@
+import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { Participant, PullResult, RaffleSettings, WishStage } from '../types/raffle';
 import { getSupabaseClient } from './supabaseClient';
 
 export const WISH_SYNC_CHANNEL = 'celestia_wish_sync_v2';
 export const REMOTE_SYNC_CHANNEL = 'vonotec_raffle_remote_v1';
+
+interface RemoteHub {
+  channel: RealtimeChannel;
+  listeners: Set<(msg: SyncMessage) => void>;
+  subscribed: boolean;
+  pendingInitialRequest: boolean;
+}
+
+const remoteHubs = new WeakMap<SupabaseClient, RemoteHub>();
+
+function getOrCreateRemoteHub(supabase: SupabaseClient): RemoteHub {
+  const existing = remoteHubs.get(supabase);
+  if (existing) return existing;
+
+  const listeners = new Set<(msg: SyncMessage) => void>();
+  const hub: RemoteHub = {
+    channel: supabase.channel(REMOTE_SYNC_CHANNEL, {
+      config: { broadcast: { self: false } },
+    }),
+    listeners,
+    subscribed: false,
+    pendingInitialRequest: false,
+  };
+
+  hub.channel
+    .on('broadcast', { event: 'sync' }, (envelope) => {
+      const payload = envelope?.payload as SyncMessage | undefined;
+      if (payload && typeof payload.type === 'string') {
+        for (const listener of hub.listeners) {
+          listener(payload);
+        }
+      }
+    })
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        hub.subscribed = true;
+        if (hub.pendingInitialRequest) {
+          hub.pendingInitialRequest = false;
+          void hub.channel.send({
+            type: 'broadcast',
+            event: 'sync',
+            payload: { type: 'REQUEST_STATE' } satisfies SyncMessage,
+          });
+        }
+      }
+    });
+
+  remoteHubs.set(supabase, hub);
+  return hub;
+}
 
 export interface SyncStateSnapshot {
   stage: WishStage;
@@ -49,36 +100,13 @@ export function createWishSyncChannel(onMessage: (msg: SyncMessage) => void): {
     };
   }
 
-  // Bridge cross-device remote control via Supabase Realtime Broadcast when configured
+  // Bridge cross-device remote control via shared ref-counted Supabase Realtime hub when configured
   const supabase = getSupabaseClient();
-  let realtimeSubscribed = false;
-  let pendingInitialRequest = false;
-
-  const remoteChannel = supabase
-    ? supabase
-        .channel(REMOTE_SYNC_CHANNEL, {
-          config: { broadcast: { self: false } },
-        })
-        .on('broadcast', { event: 'sync' }, (envelope) => {
-          const payload = envelope?.payload as SyncMessage | undefined;
-          if (payload && typeof payload.type === 'string') {
-            onMessage(payload);
-          }
-        })
-        .subscribe((status) => {
-          if (status === 'SUBSCRIBED') {
-            realtimeSubscribed = true;
-            if (pendingInitialRequest && remoteChannel) {
-              pendingInitialRequest = false;
-              void remoteChannel.send({
-                type: 'broadcast',
-                event: 'sync',
-                payload: { type: 'REQUEST_STATE' } satisfies SyncMessage,
-              });
-            }
-          }
-        })
-    : null;
+  const listener = (msg: SyncMessage) => onMessage(msg);
+  const remoteHub = supabase ? getOrCreateRemoteHub(supabase) : null;
+  if (remoteHub) {
+    remoteHub.listeners.add(listener);
+  }
 
   return {
     post: (msg: SyncMessage) => {
@@ -92,25 +120,29 @@ export function createWishSyncChannel(onMessage: (msg: SyncMessage) => void): {
 
       // Keep tab arbitration local to the same browser; relay all other state & commands remotely
       if (
-        remoteChannel &&
+        remoteHub &&
         msg.type !== 'PROJECTOR_HEARTBEAT' &&
         msg.type !== 'PROJECTOR_RELEASE'
       ) {
-        if (realtimeSubscribed) {
-          void remoteChannel.send({
+        if (remoteHub.subscribed) {
+          void remoteHub.channel.send({
             type: 'broadcast',
             event: 'sync',
             payload: msg,
           });
         } else if (msg.type === 'REQUEST_STATE') {
-          pendingInitialRequest = true;
+          remoteHub.pendingInitialRequest = true;
         }
       }
     },
     close: () => {
       localChannel?.close();
-      if (supabase && remoteChannel) {
-        void supabase.removeChannel(remoteChannel);
+      if (supabase && remoteHub) {
+        remoteHub.listeners.delete(listener);
+        if (remoteHub.listeners.size === 0) {
+          remoteHubs.delete(supabase);
+          void supabase.removeChannel(remoteHub.channel);
+        }
       }
     },
   };

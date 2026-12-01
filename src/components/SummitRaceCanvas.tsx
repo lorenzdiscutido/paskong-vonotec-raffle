@@ -113,6 +113,7 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
   onCaptionChange,
   onSkipRace,
 }) => {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const propsRef = useRef({
@@ -227,8 +228,9 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
 
   // Pre-allocated render loop & 2D Canvas Skyscraper Renderer
   useEffect(() => {
+    const wrapper = wrapperRef.current;
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!wrapper || !canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -293,21 +295,31 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
       typeof window !== 'undefined' &&
       (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
 
-    let cssWidth = window.innerWidth;
-    let cssHeight = window.innerHeight;
+    let cssWidth = wrapper.clientWidth || window.innerWidth;
+    let cssHeight = wrapper.clientHeight || window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     const handleResize = () => {
-      cssWidth = window.innerWidth;
-      cssHeight = window.innerHeight;
+      const nextW = wrapper.clientWidth;
+      const nextH = wrapper.clientHeight;
+      if (nextW <= 0 || nextH <= 0) return;
+      cssWidth = nextW;
+      cssHeight = nextH;
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.round(cssWidth * dpr);
       canvas.height = Math.round(cssHeight * dpr);
       canvas.style.width = `${cssWidth}px`;
       canvas.style.height = `${cssHeight}px`;
     };
+    canvas.width = Math.round(cssWidth * dpr);
+    canvas.height = Math.round(cssHeight * dpr);
+    canvas.style.width = `${cssWidth}px`;
+    canvas.style.height = `${cssHeight}px`;
     handleResize();
     window.addEventListener('resize', handleResize);
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => handleResize()) : null;
+    resizeObserver?.observe(wrapper);
 
     let lastTimestamp = performance.now();
     let elapsedTotal = 0;
@@ -454,6 +466,8 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
       x2: 0,
       y2: 0,
     }));
+    const drawOrder: RappellerState[] = [];
+    const rankMap = new Map<string, number>();
 
     const drawRappellerLabel = (
       x: number,
@@ -698,6 +712,10 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
       } else {
         const sway = prefersReducedMotion ? 1.5 : 8;
         cameraAltRef.current = 52 + Math.sin(elapsedTotal * 0.16) * sway;
+      }
+
+      if (wrapper.clientWidth <= 0 || wrapper.clientHeight <= 0 || cssWidth <= 0 || cssHeight <= 0) {
+        return;
       }
 
       const camAlt = cameraAltRef.current;
@@ -1013,9 +1031,15 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
           ctx.stroke();
         }
 
-        const drawOrder = [...rappellers].sort((a, b) => a.altitude - b.altitude);
-        const rankMap = new Map<string, number>();
-        leaderboard.forEach((r, idx) => rankMap.set(r.participant.id, idx + 1));
+        drawOrder.length = rappellers.length;
+        for (let i = 0; i < rappellers.length; i++) {
+          drawOrder[i] = rappellers[i];
+        }
+        drawOrder.sort((a, b) => a.altitude - b.altitude);
+        rankMap.clear();
+        for (let idx = 0; idx < leaderboard.length; idx++) {
+          rankMap.set(leaderboard[idx].participant.id, idx + 1);
+        }
 
         for (const r of drawOrder) {
           const rank = rankMap.get(r.participant.id) ?? totalRacers;
@@ -1137,19 +1161,20 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
 
     return () => {
       cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
       window.removeEventListener('resize', handleResize);
     };
   }, []);
 
   return (
-    <div className="fixed inset-0 z-0 overflow-hidden">
+    <div ref={wrapperRef} className="absolute inset-0 z-0 overflow-hidden">
       <canvas ref={canvasRef} className="block w-full h-full" />
 
       {/* Live Race HUD Overlay (Non-Overlapping Top Bar & Left Sky Margin) */}
       {stage === 'racing' && hud && (
         <>
           {/* Dedicated Top HUD Bar (never covers rappellers) */}
-          <div className="fixed top-0 inset-x-0 z-20 h-14 px-4 sm:px-6 bg-[#071224]/90 backdrop-blur-md border-b border-white/15 flex items-center justify-between gap-3 shadow-lg">
+          <div className="absolute top-0 inset-x-0 z-20 h-14 px-4 sm:px-6 bg-[#071224]/90 backdrop-blur-md border-b border-white/15 flex items-center justify-between gap-3 shadow-lg">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-lg bg-[#d63f22]/25 border border-[#d63f22]/60 flex items-center justify-center text-amber-300 shrink-0">
                 <Building2 className="w-4 h-4" />
@@ -1202,7 +1227,7 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
           </div>
 
           {/* Left Sky Margin: Live Top-5 Leaders (completely outside skyscraper bounds on desktop) */}
-          <div className="hidden lg:block fixed top-[68px] left-3 w-[220px] z-20 p-3 rounded-2xl bg-[#091224]/88 backdrop-blur-md border border-[#18355e] shadow-xl space-y-1.5 pointer-events-none">
+          <div className="hidden lg:block absolute top-[68px] left-3 w-[220px] z-20 p-3 rounded-2xl bg-[#091224]/88 backdrop-blur-md border border-[#18355e] shadow-xl space-y-1.5 pointer-events-none">
             <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-amber-200">
               <span className="flex items-center gap-1">
                 <Trophy className="w-3.5 h-3.5" /> Live Leaders
@@ -1242,7 +1267,7 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
           </div>
 
           {/* Center Dramatic Status Banner */}
-          <div className="fixed inset-0 z-20 pointer-events-none flex flex-col items-center justify-center text-center pt-14">
+          <div className="absolute inset-0 z-20 pointer-events-none flex flex-col items-center justify-center text-center pt-14">
             {hud.countdown > 0 ? (
               <div className="px-10 py-6 rounded-3xl bg-[#081020]/80 backdrop-blur-md border-2 border-amber-300/70 shadow-[0_0_50px_rgba(251,191,36,0.35)]">
                 <div className="text-xs uppercase tracking-[0.35em] text-amber-200 font-bold mb-1">

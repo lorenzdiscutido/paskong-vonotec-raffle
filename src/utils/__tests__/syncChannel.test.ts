@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createClient, REALTIME_SUBSCRIBE_STATES } from '@supabase/supabase-js';
+import * as supabaseClientModule from '../supabaseClient';
 import { createWishSyncChannel, SyncMessage } from '../syncChannel';
 
 afterEach(() => {
@@ -50,5 +52,61 @@ describe('syncChannel', () => {
 
     ch.close();
     expect(closeSpy).toHaveBeenCalledOnce();
+  });
+
+  it('multiplexes the shared Supabase Realtime channel across coexisting consumers until the last closes', () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+
+    const fakeClient = createClient(
+      'https://example.supabase.co',
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.placeholder'
+    );
+    const fakeChannel = fakeClient.channel('test_remote_hub');
+    let broadcastHandler: ((envelope: { payload?: SyncMessage }) => void) | undefined;
+
+    vi.spyOn(fakeChannel, 'on').mockImplementation((...args: unknown[]) => {
+      const cb = args[2];
+      if (typeof cb === 'function') {
+        broadcastHandler = cb as (envelope: { payload?: SyncMessage }) => void;
+      }
+      return fakeChannel;
+    });
+    vi.spyOn(fakeChannel, 'subscribe').mockImplementation((cb) => {
+      cb?.(REALTIME_SUBSCRIBE_STATES.SUBSCRIBED, undefined);
+      return fakeChannel;
+    });
+    const sendSpy = vi.spyOn(fakeChannel, 'send').mockResolvedValue('ok');
+    const channelSpy = vi.spyOn(fakeClient, 'channel').mockReturnValue(fakeChannel);
+    const removeChannelSpy = vi.spyOn(fakeClient, 'removeChannel').mockResolvedValue('ok');
+    vi.spyOn(supabaseClientModule, 'getSupabaseClient').mockReturnValue(fakeClient);
+
+    const receivedA: SyncMessage[] = [];
+    const receivedB: SyncMessage[] = [];
+    const chA = createWishSyncChannel((msg) => receivedA.push(msg));
+    const chB = createWishSyncChannel((msg) => receivedB.push(msg));
+
+    expect(channelSpy).toHaveBeenCalledTimes(1);
+
+    broadcastHandler?.({ payload: { type: 'CMD_SKIP_RACE' } });
+    expect(receivedA).toEqual([{ type: 'CMD_SKIP_RACE' }]);
+    expect(receivedB).toEqual([{ type: 'CMD_SKIP_RACE' }]);
+
+    chA.close();
+    expect(removeChannelSpy).not.toHaveBeenCalled();
+
+    chB.post({ type: 'CMD_ADVANCE_REVEAL' });
+    expect(sendSpy).toHaveBeenCalledWith({
+      type: 'broadcast',
+      event: 'sync',
+      payload: { type: 'CMD_ADVANCE_REVEAL' },
+    });
+
+    broadcastHandler?.({ payload: { type: 'REQUEST_STATE' } });
+    expect(receivedA).toHaveLength(1);
+    expect(receivedB).toHaveLength(2);
+
+    chB.close();
+    expect(removeChannelSpy).toHaveBeenCalledTimes(1);
+    expect(removeChannelSpy).toHaveBeenCalledWith(fakeChannel);
   });
 });
