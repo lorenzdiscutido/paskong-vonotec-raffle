@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   AlertCircle,
   AlertTriangle,
@@ -13,13 +14,17 @@ import {
   Search,
   Smartphone,
   Tablet,
+  Ticket,
   Trash2,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { AnimatedWinterBackdrop } from './AnimatedWinterBackdrop';
 import { PROJECT_GROUPS } from '../data/eventLanding';
 import { downloadTextFile } from '../utils/csv';
+import { formatQrPayload } from '../utils/gateScanner';
+import { downloadPartyPassPng } from '../utils/passImage';
 import { isSupabaseConfigured } from '../utils/supabaseClient';
 import {
   RegistrationRecord,
@@ -60,6 +65,31 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
   const [editingSeatingId, setEditingSeatingId] = useState<string | null>(null);
   const [editTableNum, setEditTableNum] = useState('');
   const [editSeatNum, setEditSeatNum] = useState('');
+  const [issuedPass, setIssuedPass] = useState<RegistrationRecord | null>(null);
+  const [issuedQrDataUrl, setIssuedQrDataUrl] = useState<string | null>(null);
+  const [downloadingPass, setDownloadingPass] = useState(false);
+
+  useEffect(() => {
+    if (!issuedPass?.id) {
+      setIssuedQrDataUrl(null);
+      return;
+    }
+    let cancelled = false;
+    void QRCode.toDataURL(formatQrPayload(issuedPass.id), {
+      width: 280,
+      margin: 1,
+      color: { dark: '#0e1f38', light: '#ffffff' },
+    })
+      .then((url) => {
+        if (!cancelled) setIssuedQrDataUrl(url);
+      })
+      .catch((err) => {
+        console.warn('[kiosk] Failed to render QR pass preview:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [issuedPass?.id]);
   const [submitting, setSubmitting] = useState(false);
   const [formFeedback, setFormFeedback] = useState<{
     type: 'success' | 'error';
@@ -145,6 +175,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
       type: 'success',
       text: `Checked in ${res.record.full_name}!${seatTag}`,
     });
+    setIssuedPass(res.record);
     setFullName('');
     setEmail('');
     setContactNumber('');
@@ -475,6 +506,77 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
               <span>{submitting ? 'Adding Guest...' : 'Check In Guest'}</span>
             </button>
           </form>
+
+          {issuedPass && (
+            <div className="rounded-2xl border border-amber-300/45 bg-slate-900/95 p-4 sm:p-5 shadow-xl backdrop-blur-xl space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                    <Ticket className="w-3.5 h-3.5" />
+                    <span>Official Party Pass</span>
+                  </div>
+                  <div className="font-display text-lg font-bold text-white">
+                    {issuedPass.full_name}
+                  </div>
+                  {(issuedPass.table_number != null || issuedPass.project_name) && (
+                    <div className="text-xs text-amber-200 font-semibold">
+                      {issuedPass.table_number != null
+                        ? `Table ${issuedPass.table_number}${
+                            issuedPass.seat_number != null ? ` · Seat ${issuedPass.seat_number}` : ''
+                          }`
+                        : ''}
+                      {issuedPass.table_number != null && issuedPass.project_name ? ' • ' : ''}
+                      {issuedPass.project_name ?? ''}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIssuedPass(null)}
+                  aria-label="Dismiss party pass"
+                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4">
+                {issuedQrDataUrl && (
+                  <div className="p-2 rounded-xl bg-white shadow shrink-0">
+                    <img
+                      src={issuedQrDataUrl}
+                      alt={`QR Pass for ${issuedPass.full_name}`}
+                      className="w-24 h-24 block"
+                    />
+                  </div>
+                )}
+                <div className="flex-1 min-w-[160px] space-y-2">
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    Save this PNG keepsake or let the guest snap a photo of their pass &amp; table assignment.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={downloadingPass}
+                    onClick={async () => {
+                      setDownloadingPass(true);
+                      try {
+                        await downloadPartyPassPng(issuedPass);
+                      } catch (err) {
+                        console.warn('[kiosk] Failed to download pass PNG:', err);
+                        setLoadError('Could not download pass PNG on this browser.');
+                      } finally {
+                        setDownloadingPass(false);
+                      }
+                    }}
+                    className="w-full py-2 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{downloadingPass ? 'Preparing PNG...' : 'Save Pass PNG'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Right: Live Attendee List */}
@@ -669,6 +771,14 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setIssuedPass(rec)}
+                        title="Issue / View Party Pass"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-300 hover:bg-emerald-500/10 transition cursor-pointer"
+                      >
+                        <Ticket className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
