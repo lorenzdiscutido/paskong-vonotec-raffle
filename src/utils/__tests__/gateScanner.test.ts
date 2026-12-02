@@ -118,7 +118,12 @@ describe('gateScanner', () => {
       });
 
     const flushed = await flushGateQueue();
-    expect(flushed).toEqual({ syncedCount: 1, remaining: 1 });
+    expect(flushed).toEqual({
+      syncedCount: 1,
+      remaining: 1,
+      forbiddenCount: 1,
+      droppedCount: 0,
+    });
     expect(getGateQueueCount()).toBe(1);
 
     // Online scan maps project & table seating fields from check_in_gate

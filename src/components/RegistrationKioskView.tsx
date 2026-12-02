@@ -25,6 +25,7 @@ import { PROJECT_GROUPS } from '../data/eventLanding';
 import { downloadTextFile } from '../utils/csv';
 import { formatQrPayload } from '../utils/gateScanner';
 import { downloadPartyPassPng } from '../utils/passImage';
+import { buildSeatingMap, planMoveGuestToSeat } from '../utils/seatingMap';
 import { isSupabaseConfigured } from '../utils/supabaseClient';
 import {
   RegistrationRecord,
@@ -65,9 +66,25 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
   const [editingSeatingId, setEditingSeatingId] = useState<string | null>(null);
   const [editTableNum, setEditTableNum] = useState('');
   const [editSeatNum, setEditSeatNum] = useState('');
-  const [issuedPass, setIssuedPass] = useState<RegistrationRecord | null>(null);
+  const [issuedPassId, setIssuedPassId] = useState<string | null>(null);
+  const [issuedPassFallback, setIssuedPassFallback] = useState<RegistrationRecord | null>(null);
   const [issuedQrDataUrl, setIssuedQrDataUrl] = useState<string | null>(null);
   const [downloadingPass, setDownloadingPass] = useState(false);
+
+  const issuedPass = useMemo(() => {
+    if (!issuedPassId) return null;
+    return records.find((r) => r.id === issuedPassId) ?? issuedPassFallback;
+  }, [issuedPassId, records, issuedPassFallback]);
+
+  const openPassPreview = (rec: RegistrationRecord) => {
+    setIssuedPassId(rec.id);
+    setIssuedPassFallback(rec);
+  };
+
+  const closePassPreview = () => {
+    setIssuedPassId(null);
+    setIssuedPassFallback(null);
+  };
 
   useEffect(() => {
     if (!issuedPass?.id) {
@@ -144,6 +161,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
   const handleRegisterWalkIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormFeedback(null);
+    setLoadError(null);
     setSubmitting(true);
 
     const res = await registerAttendee({
@@ -175,7 +193,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
       type: 'success',
       text: `Checked in ${res.record.full_name}!${seatTag}`,
     });
-    setIssuedPass(res.record);
+    openPassPreview(res.record);
     setFullName('');
     setEmail('');
     setContactNumber('');
@@ -196,6 +214,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
   };
 
   const handleSaveSeating = async (rec: RegistrationRecord) => {
+    setLoadError(null);
     const parsedTable = editTableNum.trim() ? Number(editTableNum) : null;
     const parsedSeat = editSeatNum.trim() ? Number(editSeatNum) : null;
     if (
@@ -205,6 +224,49 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
       setLoadError('Table must be ≥ 1 and Seat must be between 1 and 10.');
       return;
     }
+
+    if (parsedTable !== null && parsedSeat !== null) {
+      let plan = planMoveGuestToSeat(records, rec.id, parsedTable, parsedSeat, {
+        allowSwap: false,
+      });
+      if (!plan.ok) {
+        const swapPlan = planMoveGuestToSeat(records, rec.id, parsedTable, parsedSeat, {
+          allowSwap: true,
+        });
+        if (swapPlan.ok && swapPlan.swappedWith) {
+          const confirmed = window.confirm(
+            `${plan.error} Swap seats with ${swapPlan.swappedWith.full_name}?`
+          );
+          if (!confirmed) return;
+          plan = swapPlan;
+        } else {
+          setLoadError(plan.error ?? 'Cannot move guest to that seat.');
+          return;
+        }
+      }
+
+      for (const upd of plan.updates) {
+        const res = await updateGuestSeating(upd.id, {
+          tableNumber: upd.tableNumber,
+          seatNumber: upd.seatNumber,
+        });
+        if (!res.ok) {
+          setLoadError(res.error ?? 'Failed to update seating.');
+          return;
+        }
+      }
+
+      const updateMap = new Map(plan.updates.map((u) => [u.id, u]));
+      setRecords((prev) =>
+        prev.map((r) => {
+          const u = updateMap.get(r.id);
+          return u ? { ...r, table_number: u.tableNumber, seat_number: u.seatNumber } : r;
+        })
+      );
+      setEditingSeatingId(null);
+      return;
+    }
+
     const res = await updateGuestSeating(rec.id, {
       tableNumber: parsedTable,
       seatNumber: parsedSeat,
@@ -224,21 +286,15 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
   const suspiciousMap = useMemo(() => findSuspiciousDuplicateIds(records), [records]);
 
   const tableSummaries = useMemo(() => {
-    const map = new Map<number, { table: number; project: string; count: number }>();
-    for (const r of records) {
-      if (r.table_number == null) continue;
-      const existing = map.get(r.table_number);
-      if (existing) {
-        existing.count += 1;
-      } else {
-        map.set(r.table_number, {
-          table: r.table_number,
-          project: r.project_name || 'Other / Walk-in',
-          count: 1,
-        });
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => a.table - b.table);
+    const map = buildSeatingMap(records);
+    return map.tables
+      .filter((t) => t.occupiedCount > 0)
+      .map((t) => ({
+        table: t.tableNumber,
+        project: t.projectName ?? 'Other / Walk-in',
+        count: t.occupiedCount,
+        capacity: t.capacity,
+      }));
   }, [records]);
 
   const filteredRecords = useMemo(() => {
@@ -532,7 +588,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setIssuedPass(null)}
+                  onClick={closePassPreview}
                   aria-label="Dismiss party pass"
                   className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
                 >
@@ -773,7 +829,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setIssuedPass(rec)}
+                        onClick={() => openPassPreview(rec)}
                         title="Issue / View Party Pass"
                         className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-300 hover:bg-emerald-500/10 transition cursor-pointer"
                       >

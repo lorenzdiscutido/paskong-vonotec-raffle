@@ -141,14 +141,14 @@ declare
 begin
   perform pg_advisory_xact_lock(hashtext('vonotec_seating'));
 
-  -- Find earliest table already assigned to this project with fewer than 10 guests
+  -- Find earliest table with this project that has fewer than 10 total guests across all projects
   select r.table_number
   into v_table
   from public.registrations r
-  where lower(trim(r.project_name)) = lower(v_project)
-    and r.table_number is not null
+  where r.table_number is not null
   group by r.table_number
   having count(*) < 10
+     and bool_or(lower(trim(r.project_name)) = lower(v_project))
   order by r.table_number asc
   limit 1;
 
@@ -172,7 +172,11 @@ begin
   order by s.seat asc
   limit 1;
 
+  -- Never double-book Seat 1: if the table is unexpectedly full, spill to a new table
   if v_seat is null then
+    select coalesce(max(r.table_number), 0) + 1
+    into v_table
+    from public.registrations r;
     v_seat := 1;
   end if;
 

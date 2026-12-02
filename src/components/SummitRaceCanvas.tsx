@@ -60,6 +60,8 @@ interface RaceHudSnapshot {
   countdown: number;
   elapsed: number;
   targetDuration: number;
+  rooftopFloor: number;
+  hypeBanner: string | null;
   isPhotoFinish: boolean;
   isComplete: boolean;
   leaders: RappellerState[];
@@ -70,15 +72,15 @@ interface RaceHudSnapshot {
 const MAX_PARTICLES = 140;
 const MAX_SNOW = 130;
 const MAX_STARS = 110;
-const VISIBLE_FLOORS = 42;
+const VISIBLE_FLOORS = 28;
 const WINDOW_COLS = 14;
 
-const FLOOR_LANDMARKS = [
-  { floor: 0, label: '0F VONOTEC GROUND LOBBY' },
-  { floor: 25, label: '25F SKYLINE LOUNGE' },
-  { floor: 50, label: '50F OBSERVATION DECK' },
-  { floor: 75, label: '75F PENTHOUSE TOWER' },
-  { floor: 100, label: '100F ROOFTOP SUMMIT' },
+const LANDMARK_TIERS = [
+  { frac: 0, title: 'VONOTEC GROUND LOBBY' },
+  { frac: 0.25, title: 'SKYLINE LOUNGE' },
+  { frac: 0.5, title: 'OBSERVATION DECK' },
+  { frac: 0.75, title: 'PENTHOUSE TOWER' },
+  { frac: 1, title: 'ROOFTOP SUMMIT' },
 ] as const;
 
 const BG_TOWERS = [
@@ -194,6 +196,8 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
       countdown: sim.countdown,
       elapsed: 0,
       targetDuration: sim.targetDurationSeconds,
+      rooftopFloor: sim.rooftopFloor,
+      hypeBanner: null,
       isPhotoFinish: false,
       isComplete: false,
       leaders: getRaceLeaderboard(sim).slice(0, 5),
@@ -217,6 +221,8 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
       countdown: 0,
       elapsed: sim.elapsed,
       targetDuration: sim.targetDurationSeconds,
+      rooftopFloor: sim.rooftopFloor,
+      hypeBanner: null,
       isPhotoFinish: sim.isPhotoFinish,
       isComplete: true,
       leaders: getRaceLeaderboard(sim).slice(0, 5),
@@ -663,14 +669,17 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
 
         leaderboard = getRaceLeaderboard(sim);
         const leaderAlt = leaderboard[0]?.altitude ?? 0;
+        const simTopFloor = sim.rooftopFloor;
+        const minCam = 12;
+        const maxCam = Math.max(minCam, simTopFloor - 11);
 
         const desiredCamAlt =
           sim.countdown > 0
-            ? 18
+            ? minCam
             : sim.isComplete
-            ? 85
-            : Math.max(18, Math.min(85, leaderAlt - 4));
-        cameraAltRef.current += (desiredCamAlt - cameraAltRef.current) * Math.min(1, rawDt * 4.5);
+            ? maxCam
+            : Math.max(minCam, Math.min(maxCam, leaderAlt - 2.5));
+        cameraAltRef.current += (desiredCamAlt - cameraAltRef.current) * Math.min(1, rawDt * 5.2);
 
         if (!sim.isComplete && sim.countdown <= 0) {
           for (const r of sim.rappellers) {
@@ -691,8 +700,8 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
           const lead = leaderboard[0];
           cur.onCaptionChange?.(
             sim.isPhotoFinish
-              ? `PHOTO FINISH — ${lead.participant.name} leads at ${lead.altitude.toFixed(1)}F!`
-              : `${lead.participant.name} leads the climb at ${lead.altitude.toFixed(0)}F / 100F`
+              ? `PHOTO FINISH — ${lead.participant.name} leads at ${lead.altitude.toFixed(1)}F / ${simTopFloor}F!`
+              : `${lead.participant.name} leads the climb at ${lead.altitude.toFixed(0)}F / ${simTopFloor}F`
           );
         }
 
@@ -702,6 +711,8 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
             countdown: sim.countdown,
             elapsed: sim.elapsed,
             targetDuration: sim.targetDurationSeconds,
+            rooftopFloor: simTopFloor,
+            hypeBanner: sim.hypeBanner,
             isPhotoFinish: sim.isPhotoFinish,
             isComplete: sim.isComplete,
             leaders: leaderboard.slice(0, 5),
@@ -795,13 +806,14 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
       }
 
       // =========================================================================
-      // 3. MAIN 100-STORY TALL SKYSCRAPER FACADE, LIT WINDOWS & ROOFTOP FINISH
+      // 3. MAIN DYNAMIC-STORY TALL SKYSCRAPER FACADE, LIT WINDOWS & ROOFTOP FINISH
       // =========================================================================
+      const topFloor = sim?.rooftopFloor ?? ROOFTOP_FLOOR;
       const bldgLeft = bounds.left;
       const bldgRight = bounds.right;
       const bldgWidth = bounds.width;
       const bldgCenterX = bldgLeft + bldgWidth * 0.5;
-      const rooftopY = floorToY(ROOFTOP_FLOOR, camAlt, cssHeight);
+      const rooftopY = floorToY(topFloor, camAlt, cssHeight);
       const groundY = floorToY(0, camAlt, cssHeight);
       const bldgTopY = Math.max(-40, rooftopY);
       const bldgBottomY = Math.min(cssHeight + 40, groundY + 40);
@@ -822,10 +834,10 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
         ctx.fillRect(bldgLeft, bldgTopY, 8, bldgBottomY - bldgTopY);
         ctx.fillRect(bldgRight - 8, bldgTopY, 8, bldgBottomY - bldgTopY);
 
-        // Pre-computed illuminated office window grid per floor (0..98)
+        // Pre-computed illuminated office window grid per floor (1..topFloor-2)
         const pxPerFloor = cssHeight / VISIBLE_FLOORS;
         const minVisibleFloor = Math.max(1, Math.floor(camAlt - VISIBLE_FLOORS * 0.65));
-        const maxVisibleFloor = Math.min(98, Math.ceil(camAlt + VISIBLE_FLOORS * 0.65));
+        const maxVisibleFloor = Math.min(topFloor - 2, Math.ceil(camAlt + VISIBLE_FLOORS * 0.65));
         const usableWidth = bldgWidth - 36;
         const colStep = usableWidth / WINDOW_COLS;
         const winW = Math.max(8, colStep * 0.56);
@@ -868,16 +880,15 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
         ctx.restore();
 
         // Floor Landmark Lines & Badges
-        for (const lm of FLOOR_LANDMARKS) {
-          const ly = floorToY(lm.floor, camAlt, cssHeight);
+        for (const tier of LANDMARK_TIERS) {
+          const lmFloor = Math.round(topFloor * tier.frac);
+          const ly = floorToY(lmFloor, camAlt, cssHeight);
           if (ly < -20 || ly > cssHeight + 20) continue;
 
-          ctx.strokeStyle =
-            lm.floor === ROOFTOP_FLOOR
-              ? 'rgba(251, 191, 36, 0.92)'
-              : 'rgba(186, 230, 253, 0.32)';
-          ctx.lineWidth = lm.floor === ROOFTOP_FLOOR ? 2.5 : 1.2;
-          ctx.setLineDash(lm.floor === ROOFTOP_FLOOR ? [10, 6] : [6, 8]);
+          const isTop = tier.frac === 1;
+          ctx.strokeStyle = isTop ? 'rgba(251, 191, 36, 0.92)' : 'rgba(186, 230, 253, 0.32)';
+          ctx.lineWidth = isTop ? 2.5 : 1.2;
+          ctx.setLineDash(isTop ? [10, 6] : [6, 8]);
           ctx.beginPath();
           ctx.moveTo(bldgLeft, ly);
           ctx.lineTo(bldgRight, ly);
@@ -885,9 +896,9 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
           ctx.setLineDash([]);
 
           ctx.font = '700 10.5px "Plus Jakarta Sans", sans-serif';
-          ctx.fillStyle = lm.floor === ROOFTOP_FLOOR ? '#fde047' : 'rgba(226, 240, 255, 0.78)';
+          ctx.fillStyle = isTop ? '#fde047' : 'rgba(226, 240, 255, 0.78)';
           ctx.textAlign = 'left';
-          ctx.fillText(lm.label, bldgLeft + 14, ly - 6);
+          ctx.fillText(`${lmFloor}F ${tier.title}`, bldgLeft + 14, ly - 6);
         }
 
         // Rooftop Parapet, Blinking Aircraft Warning Beacons & Finish Banner
@@ -932,7 +943,7 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
           ctx.fillText(
             sim?.isComplete
               ? 'A CHRISTMAS OF GRATITUDE — ROOFTOP CONQUERED'
-              : 'STANDING TALL TOGETHER — 100F ROOFTOP',
+              : `STANDING TALL TOGETHER — ${topFloor}F ROOFTOP`,
             bldgCenterX,
             rooftopY - 26
           );
@@ -1094,7 +1105,7 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
         ctx.fillRect(trackX - 1.5, trackTop, 3, trackH);
 
         for (const r of rappellers) {
-          const frac = Math.max(0, Math.min(1, r.altitude / ROOFTOP_FLOOR));
+          const frac = Math.max(0, Math.min(1, r.altitude / topFloor));
           const dotY = trackTop + trackH * (1 - frac);
           const rank = rankMap.get(r.participant.id) ?? totalRacers;
           ctx.fillStyle = rank === 1 ? '#fbbf24' : `hsl(${r.colorHue}, 82%, 62%)`;
@@ -1111,7 +1122,7 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
         ctx.font = '700 9px "Plus Jakarta Sans", sans-serif';
         ctx.textAlign = 'center';
         ctx.fillStyle = '#fde047';
-        ctx.fillText('100F', trackX, trackTop - 15);
+        ctx.fillText(`${topFloor}F`, trackX, trackTop - 15);
         ctx.fillStyle = '#cbd5e1';
         ctx.fillText('0F', trackX, trackTop + trackH + 22);
       }
@@ -1182,8 +1193,8 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
               <div className="min-w-0">
                 <div className="text-[10px] font-bold uppercase tracking-widest text-amber-300 leading-tight truncate">
                   {targetWinnerCount > 1
-                    ? `Top ${targetWinnerCount} to 100F Win`
-                    : '1st to 100F Rooftop Wins'}
+                    ? `Top ${targetWinnerCount} to ${hud.rooftopFloor}F Win`
+                    : `1st to ${hud.rooftopFloor}F Rooftop Wins`}
                 </div>
                 <div className="font-display text-xs sm:text-sm font-bold text-white leading-tight">
                   {hud.totalRappellers} Rappellers •{' '}
@@ -1289,6 +1300,10 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
             ) : hud.isPhotoFinish ? (
               <div className="px-5 py-1.5 rounded-full bg-rose-600/85 border border-amber-200/80 text-white text-xs sm:text-sm font-black tracking-[0.22em] uppercase shadow-[0_0_30px_rgba(244,63,94,0.7)] animate-pulse">
                 Photo Finish — Final Floors!
+              </div>
+            ) : hud.hypeBanner ? (
+              <div className="px-5 py-1.5 rounded-full bg-[#0e1f38]/90 border border-amber-300/75 text-amber-200 text-xs sm:text-sm font-black tracking-[0.18em] uppercase shadow-[0_0_24px_rgba(251,191,36,0.45)]">
+                {hud.hypeBanner}
               </div>
             ) : null}
           </div>

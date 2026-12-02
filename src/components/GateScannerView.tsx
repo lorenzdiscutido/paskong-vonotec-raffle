@@ -49,6 +49,10 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const mountedRef = useRef(true);
+  const recordsRef = useRef<RegistrationRecord[]>(records);
+  useEffect(() => {
+    recordsRef.current = records;
+  }, [records]);
   const lastScanRef = useRef<{ raw: string; at: number }>({ raw: '', at: 0 });
   const supabaseReady = isSupabaseConfigured();
 
@@ -65,27 +69,32 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
   const handleFlushQueue = useCallback(async () => {
     if (!supabaseReady) return;
     setSyncingQueue(true);
-    const { syncedCount, remaining } = await flushGateQueue();
+    const { syncedCount, remaining, forbiddenCount, droppedCount } = await flushGateQueue();
     setSyncingQueue(false);
     setQueueCount(remaining);
+    if (forbiddenCount > 0) {
+      setCameraError('Admin session expired — please sign in again to sync queued passes.');
+    }
     if (syncedCount > 0) {
       setStats((s) => ({ ...s, verified: s.verified + syncedCount }));
       void refreshRoster();
     }
     if (remaining === 0) {
-      setLastResult((prev) =>
-        prev?.outcome === 'queued'
-          ? {
-              ...prev,
-              outcome: 'checked_in',
-              fullName:
-                prev.fullName ??
-                (syncedCount > 0
-                  ? `${syncedCount} Queued Pass${syncedCount > 1 ? 'es' : ''} Synced`
-                  : 'Queued Pass Synced'),
-            }
-          : prev
-      );
+      if (syncedCount > 0) {
+        setLastResult((prev) =>
+          prev?.outcome === 'queued'
+            ? {
+                ...prev,
+                outcome: 'checked_in',
+                fullName:
+                  prev.fullName ??
+                  `${syncedCount} Queued Pass${syncedCount > 1 ? 'es' : ''} Synced`,
+              }
+            : prev
+        );
+      } else if (droppedCount > 0) {
+        setLastResult((prev) => (prev?.outcome === 'queued' ? { outcome: 'not_found' } : prev));
+      }
     }
   }, [supabaseReady, refreshRoster]);
 
@@ -122,7 +131,20 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
       }
       lastScanRef.current = { raw, at: now };
 
-      const result = await checkInGate(raw);
+      const rawResult = await checkInGate(raw);
+      const cachedMatch =
+        rawResult.outcome === 'queued' && rawResult.id
+          ? recordsRef.current.find((r) => r.id === rawResult.id)
+          : undefined;
+      const result: GateCheckInResult = cachedMatch
+        ? {
+            ...rawResult,
+            fullName: rawResult.fullName ?? cachedMatch.full_name,
+            projectName: rawResult.projectName ?? cachedMatch.project_name ?? null,
+            tableNumber: rawResult.tableNumber ?? cachedMatch.table_number ?? null,
+            seatNumber: rawResult.seatNumber ?? cachedMatch.seat_number ?? null,
+          }
+        : rawResult;
       setLastResult(result);
       setQueueCount(getGateQueueCount());
 

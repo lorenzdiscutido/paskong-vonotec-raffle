@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import QRCode from 'qrcode';
 import {
@@ -44,6 +44,11 @@ export const RegistrationMobileView: React.FC = () => {
   const [registrationOpen, setRegistrationOpen] = useState(true);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [downloadingPng, setDownloadingPng] = useState(false);
+  const doorCheckedInRef = useRef(Boolean(savedPass?.door_checked_in_at));
+
+  useEffect(() => {
+    doorCheckedInRef.current = Boolean(savedPass?.door_checked_in_at);
+  }, [savedPass?.door_checked_in_at]);
 
   const supabaseReady = isSupabaseConfigured();
 
@@ -111,9 +116,9 @@ export const RegistrationMobileView: React.FC = () => {
       if (srvProj !== undefined || tableNumber !== undefined || seatNumber !== undefined) {
         setSavedPass((prev) => {
           if (!prev) return prev;
-          const nextProj = srvProj ?? prev.project_name;
-          const nextTable = tableNumber ?? prev.table_number;
-          const nextSeat = seatNumber ?? prev.seat_number;
+          const nextProj = srvProj !== undefined ? srvProj : prev.project_name;
+          const nextTable = tableNumber !== undefined ? tableNumber : prev.table_number;
+          const nextSeat = seatNumber !== undefined ? seatNumber : prev.seat_number;
           if (
             nextProj === prev.project_name &&
             nextTable === prev.table_number &&
@@ -129,7 +134,8 @@ export const RegistrationMobileView: React.FC = () => {
           };
         });
       }
-      if (doorCheckedInAt && !savedPass.door_checked_in_at) {
+      if (doorCheckedInAt && !doorCheckedInRef.current) {
+        doorCheckedInRef.current = true;
         setSavedPass((prev) => (prev ? { ...prev, door_checked_in_at: doorCheckedInAt } : prev));
         confetti({
           particleCount: 80,
@@ -149,7 +155,7 @@ export const RegistrationMobileView: React.FC = () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [supabaseReady, savedPass?.id, savedPass?.door_checked_in_at]);
+  }, [supabaseReady, savedPass?.id]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

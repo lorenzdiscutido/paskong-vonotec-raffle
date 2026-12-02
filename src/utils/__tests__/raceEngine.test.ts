@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeTowerFloors,
   createRaceSimulation,
   fastForwardRace,
   getRaceLeaderboard,
@@ -104,10 +105,14 @@ describe('raceEngine', () => {
     expect(soloWinners[0].finishRank).toBe(1);
 
     const longRace = createRaceSimulation(makeRappellers(5), 2, 0.55, 300);
+    expect(computeTowerFloors(20)).toBe(100);
+    expect(computeTowerFloors(60)).toBe(250);
+    expect(longRace.rooftopFloor).toBe(1200);
     const longWinners = fastForwardRace(longRace);
     expect(longRace.isComplete).toBe(true);
     expect(longWinners).toHaveLength(2);
     expect(longWinners.map((w) => w.finishRank)).toEqual([1, 2]);
     expect(longWinners.every((w) => typeof w.finishTime === 'number')).toBe(true);
+    expect(longWinners[0].altitude).toBe(longRace.rooftopFloor);
   });
 });

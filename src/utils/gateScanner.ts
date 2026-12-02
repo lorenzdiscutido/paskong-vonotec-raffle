@@ -142,19 +142,34 @@ export async function checkInGate(rawOrId: string): Promise<GateCheckInResult> {
 
 let flushing = false;
 
-export async function flushGateQueue(): Promise<{ syncedCount: number; remaining: number }> {
-  if (flushing) return { syncedCount: 0, remaining: readQueue().length };
+export interface FlushGateQueueResult {
+  syncedCount: number;
+  remaining: number;
+  forbiddenCount: number;
+  droppedCount: number;
+}
+
+export async function flushGateQueue(): Promise<FlushGateQueueResult> {
+  if (flushing) {
+    return { syncedCount: 0, remaining: readQueue().length, forbiddenCount: 0, droppedCount: 0 };
+  }
   const client = getSupabaseClient();
-  if (!client) return { syncedCount: 0, remaining: readQueue().length };
+  if (!client) {
+    return { syncedCount: 0, remaining: readQueue().length, forbiddenCount: 0, droppedCount: 0 };
+  }
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return { syncedCount: 0, remaining: readQueue().length };
+    return { syncedCount: 0, remaining: readQueue().length, forbiddenCount: 0, droppedCount: 0 };
   }
 
   const queue = readQueue();
-  if (queue.length === 0) return { syncedCount: 0, remaining: 0 };
+  if (queue.length === 0) {
+    return { syncedCount: 0, remaining: 0, forbiddenCount: 0, droppedCount: 0 };
+  }
 
   flushing = true;
   let syncedCount = 0;
+  let forbiddenCount = 0;
+  let droppedCount = 0;
   const remaining: GateQueueItem[] = [];
 
   try {
@@ -163,6 +178,9 @@ export async function flushGateQueue(): Promise<{ syncedCount: number; remaining
         const { data, error } = await client.rpc('check_in_gate', { p_id: item.id });
         if (error) {
           console.warn('[gateScanner] Failed to flush queued scan:', error.message);
+          if (isAuthError(error as { code?: string; message?: string; status?: number })) {
+            forbiddenCount += 1;
+          }
           remaining.push(item);
           continue;
         }
@@ -173,7 +191,10 @@ export async function flushGateQueue(): Promise<{ syncedCount: number; remaining
         if (outcome === 'checked_in' || outcome === 'already_in') {
           syncedCount += 1;
         } else if (outcome === 'forbidden') {
+          forbiddenCount += 1;
           remaining.push(item);
+        } else {
+          droppedCount += 1;
         }
       } catch (err) {
         console.warn('[gateScanner] Network error flushing queued scan:', err);
@@ -185,5 +206,5 @@ export async function flushGateQueue(): Promise<{ syncedCount: number; remaining
     flushing = false;
   }
 
-  return { syncedCount, remaining: remaining.length };
+  return { syncedCount, remaining: remaining.length, forbiddenCount, droppedCount };
 }

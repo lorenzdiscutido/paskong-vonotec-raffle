@@ -31,11 +31,18 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({ title, subtitle, c
 
     const verifySession = async (sessionOverride?: Session | null) => {
       setChecking(true);
+      let timeoutId: number | undefined;
       try {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutId = window.setTimeout(() => {
+            reject(new Error('Verification timed out. Check your connection and try again.'));
+          }, 10000);
+        });
+
         const session =
           sessionOverride !== undefined
             ? sessionOverride
-            : (await client.auth.getSession()).data.session;
+            : (await Promise.race([client.auth.getSession(), timeoutPromise])).data.session;
 
         if (!active) return;
 
@@ -44,7 +51,7 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({ title, subtitle, c
           return;
         }
 
-        const ok = await checkIsAdmin();
+        const ok = await Promise.race([checkIsAdmin(), timeoutPromise]);
         if (!active) return;
 
         if (ok) {
@@ -56,7 +63,18 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({ title, subtitle, c
           setAuthorized(false);
           setErrorMsg('This account is not authorized as an event admin. Contact the organizer.');
         }
+      } catch (err) {
+        console.warn('[auth] Session verification failed:', err);
+        if (active) {
+          setAuthorized(false);
+          setErrorMsg(
+            err instanceof Error
+              ? err.message
+              : 'Could not verify organizer session. Please sign in again.'
+          );
+        }
       } finally {
+        if (timeoutId !== undefined) window.clearTimeout(timeoutId);
         if (active) {
           setChecking(false);
           setSubmitting(false);

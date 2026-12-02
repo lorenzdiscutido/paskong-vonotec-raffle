@@ -3,6 +3,13 @@ import { createId, secureRandom } from './rng';
 
 export const ROOFTOP_FLOOR = 100;
 
+export function computeTowerFloors(targetDurationSeconds: number): number {
+  const clamped = Math.max(5, Math.min(300, Math.round(targetDurationSeconds) || 20));
+  if (clamped <= 25) return ROOFTOP_FLOOR;
+  const scaled = Math.round((clamped * 4) / 25) * 25;
+  return Math.max(ROOFTOP_FLOOR, Math.min(1200, scaled));
+}
+
 export type RappellerEventKind = 'rappelling' | 'boost' | 'slip' | 'gust' | 'finished';
 
 export type RaceSfxCue = 'none' | 'start' | 'boost' | 'slip' | 'photo' | 'finish';
@@ -36,6 +43,7 @@ export interface RaceSimulation {
   targetWinners: number;
   dramaIntensity: number;
   targetDurationSeconds: number;
+  rooftopFloor: number;
   elapsed: number;
   countdown: number;
   isPhotoFinish: boolean;
@@ -43,6 +51,11 @@ export interface RaceSimulation {
   finishedIds: string[];
   events: RaceEventFeedItem[];
   lastEventSfx: RaceSfxCue;
+  lastLeaderId: string | null;
+  lastOvertakeElapsed: number;
+  lastMilestonePct: number;
+  hypeBanner: string | null;
+  hypeBannerTimer: number;
 }
 
 const BOOST_LABELS = ['SURGE!', 'SECOND WIND!', 'TURBO PULL!'] as const;
@@ -67,6 +80,7 @@ export function createRaceSimulation(
   const clampedTarget = Math.max(1, Math.min(targetWinners, Math.max(1, active.length)));
   const clampedDrama = Math.max(0, Math.min(1, dramaIntensity));
   const clampedDuration = Math.max(5, Math.min(300, Math.round(targetDurationSeconds) || 20));
+  const rooftopFloor = computeTowerFloors(clampedDuration);
 
   // Fisher-Yates shuffle so rope lane placement is unpredictable each race
   const laneOrder = active.map((_, idx) => idx);
@@ -105,6 +119,7 @@ export function createRaceSimulation(
     targetWinners: clampedTarget,
     dramaIntensity: clampedDrama,
     targetDurationSeconds: clampedDuration,
+    rooftopFloor,
     elapsed: 0,
     countdown: 3.0,
     isPhotoFinish: false,
@@ -113,11 +128,16 @@ export function createRaceSimulation(
     events: [
       {
         id: createId(),
-        text: `${active.length} rappeller${active.length === 1 ? '' : 's'} strapped in at Ground Floor!`,
+        text: `${active.length} rappeller${active.length === 1 ? '' : 's'} strapped in for a ${rooftopFloor}F climb!`,
         kind: 'system',
       },
     ],
     lastEventSfx: 'none',
+    lastLeaderId: null,
+    lastOvertakeElapsed: -10,
+    lastMilestonePct: 0,
+    hypeBanner: null,
+    hypeBannerTimer: 0,
   };
 }
 
@@ -187,22 +207,25 @@ export function stepRaceSimulation(sim: RaceSimulation, rawDt: number): RaceSimu
 
   const clampedDt = Math.max(0, Math.min(rawDt, 0.05));
 
+  const topFloor = sim.rooftopFloor;
+  const floorRatio = topFloor / ROOFTOP_FLOOR;
+
   if (sim.countdown > 0) {
     sim.countdown -= clampedDt;
     if (sim.countdown <= 0) {
       sim.countdown = 0;
       sim.lastEventSfx = 'start';
-      const baseScale = 14 / sim.targetDurationSeconds;
+      const baseScale = (14 * floorRatio) / sim.targetDurationSeconds;
       for (const r of sim.rappellers) {
         r.targetVelocity = randRange(6.5, 10.5);
-        r.velocity = r.targetVelocity * 0.65 * baseScale;
+        r.velocity = r.targetVelocity * 0.72 * baseScale;
         r.stateTimer = randRange(0.45, 1.15);
         r.state = 'rappelling';
         r.eventLabel = '';
       }
       pushFeedEvent(sim, {
         id: createId(),
-        text: 'GO! RAPPELLERS AWAY!',
+        text: `GO! RAPPELLERS AWAY TO ${topFloor}F!`,
         kind: 'system',
       });
     }
@@ -210,21 +233,80 @@ export function stepRaceSimulation(sim: RaceSimulation, rawDt: number): RaceSimu
   }
 
   let leaderAltitude = 0;
+  let leaderRappeller: RappellerState | null = null;
   for (const r of sim.rappellers) {
-    if (r.altitude > leaderAltitude) leaderAltitude = r.altitude;
+    if (r.altitude > leaderAltitude) {
+      leaderAltitude = r.altitude;
+      leaderRappeller = r;
+    }
   }
 
+  if (sim.hypeBannerTimer > 0) {
+    sim.hypeBannerTimer = Math.max(0, sim.hypeBannerTimer - clampedDt);
+    if (sim.hypeBannerTimer === 0) {
+      sim.hypeBanner = null;
+    }
+  }
+
+  const altPct = (leaderAltitude / topFloor) * 100;
   if (
     !sim.isPhotoFinish &&
-    (leaderAltitude >= 90 || (sim.elapsed >= sim.targetDurationSeconds * 0.85 && leaderAltitude >= 82))
+    (altPct >= 90 || (sim.elapsed >= sim.targetDurationSeconds * 0.85 && altPct >= 82))
   ) {
     sim.isPhotoFinish = true;
     sim.lastEventSfx = 'photo';
+    sim.hypeBanner = null;
+    sim.hypeBannerTimer = 0;
     pushFeedEvent(sim, {
       id: createId(),
-      text: 'PHOTO FINISH AT THE ROOFTOP!',
+      text: `PHOTO FINISH AT ${topFloor}F ROOFTOP!`,
       kind: 'system',
     });
+  } else if (!sim.isPhotoFinish) {
+    const nextMilestone =
+      altPct >= 75 && sim.lastMilestonePct < 75
+        ? 75
+        : altPct >= 50 && sim.lastMilestonePct < 50
+          ? 50
+          : altPct >= 25 && sim.lastMilestonePct < 25
+            ? 25
+            : 0;
+    if (nextMilestone > 0) {
+      sim.lastMilestonePct = nextMilestone;
+      const bannerText =
+        nextMilestone === 75
+          ? 'FINAL QUARTER — FULL SPRINT!'
+          : nextMilestone === 50
+            ? 'HALFWAY TO THE SUMMIT!'
+            : '25% MARK — PACK HEATING UP!';
+      sim.hypeBanner = bannerText;
+      sim.hypeBannerTimer = 2.4;
+      pushFeedEvent(sim, {
+        id: createId(),
+        text: bannerText,
+        kind: 'system',
+      });
+    } else if (
+      leaderRappeller &&
+      altPct >= 10 &&
+      leaderRappeller.participant.id !== sim.lastLeaderId &&
+      sim.elapsed - sim.lastOvertakeElapsed >= 3.5
+    ) {
+      if (sim.lastLeaderId !== null) {
+        sim.lastOvertakeElapsed = sim.elapsed;
+        sim.hypeBanner = `NEW LEADER: ${leaderRappeller.participant.name}!`;
+        sim.hypeBannerTimer = 2.2;
+        pushFeedEvent(sim, {
+          id: createId(),
+          text: `OVERTAKE! ${leaderRappeller.participant.name} takes #1!`,
+          kind: 'boost',
+          colorHue: leaderRappeller.colorHue,
+        });
+      }
+      sim.lastLeaderId = leaderRappeller.participant.id;
+    } else if (leaderRappeller && sim.lastLeaderId === null) {
+      sim.lastLeaderId = leaderRappeller.participant.id;
+    }
   }
 
   const dt = clampedDt;
@@ -233,14 +315,16 @@ export function stepRaceSimulation(sim: RaceSimulation, rawDt: number): RaceSimu
   // Non-rigged schedule pacing: scales all rappellers uniformly toward targetDurationSeconds
   const progress = sim.elapsed / sim.targetDurationSeconds;
   const expectedLeaderFloor =
-    progress < 0.85 ? (progress / 0.85) * 90 : 90 + ((progress - 0.85) / 0.15) * 10;
-  const baseSpeedScale = 14 / sim.targetDurationSeconds;
-  const floorDelta = expectedLeaderFloor - leaderAltitude;
+    progress < 0.85
+      ? (progress / 0.85) * (topFloor * 0.9)
+      : topFloor * 0.9 + ((progress - 0.85) / 0.15) * (topFloor * 0.1);
+  const baseSpeedScale = (14 * floorRatio) / sim.targetDurationSeconds;
+  const floorDelta = (expectedLeaderFloor - leaderAltitude) / floorRatio;
   const maxCorrection = progress >= 0.95 ? 3.2 : 2.6;
   const paceCorrection = Math.max(0.22, Math.min(maxCorrection, 1 + floorDelta * 0.085));
   const upwardScale = baseSpeedScale * paceCorrection;
-  const slipScale = Math.max(0.35, Math.min(1.5, baseSpeedScale * 1.15));
-  const segmentDurationScale = Math.max(0.75, Math.min(1.6, sim.targetDurationSeconds / 20));
+  const slipScale = Math.max(0.55, Math.min(1.6, baseSpeedScale * 1.45));
+  const segmentDurationScale = Math.max(0.75, Math.min(1.15, sim.targetDurationSeconds / 24));
   const nearEndWindow = sim.targetDurationSeconds - sim.elapsed < 1.2;
 
   // Find top-5 threshold in O(n) via partial selection to stay fast for 500+ rappellers
@@ -269,7 +353,7 @@ export function stepRaceSimulation(sim: RaceSimulation, rawDt: number): RaceSimu
     r.stateTimer -= dt;
     if (r.stateTimer <= 0) {
       const isInTopPack = r.altitude >= top5Threshold;
-      const suppressSlip = nearEndWindow && r.altitude > 94;
+      const suppressSlip = nearEndWindow && r.altitude > topFloor * 0.94;
       const rolled = rollNextRappellerSegment(
         r,
         sim.dramaIntensity,
@@ -294,10 +378,10 @@ export function stepRaceSimulation(sim: RaceSimulation, rawDt: number): RaceSimu
     if (effectiveTarget > 0) {
       effectiveTarget *= upwardScale;
       // Uniform pack tension rules applied purely by current floor position
-      if (r.altitude > 20 && r.altitude >= leaderAltitude - 2.5 && r.state !== 'boost') {
+      if (r.altitude > topFloor * 0.15 && r.altitude >= leaderAltitude - 2.5 && r.state !== 'boost') {
         effectiveTarget *= 0.88;
-      } else if (leaderAltitude - r.altitude > 12 && r.state !== 'slip') {
-        effectiveTarget *= 1.14;
+      } else if (leaderAltitude - r.altitude > 10 && r.state !== 'slip') {
+        effectiveTarget *= 1.16;
       }
     } else if (effectiveTarget < 0) {
       effectiveTarget *= slipScale;
@@ -306,11 +390,11 @@ export function stepRaceSimulation(sim: RaceSimulation, rawDt: number): RaceSimu
     const accelRate = r.state === 'slip' ? 14 : 6.5;
     r.velocity += (effectiveTarget - r.velocity) * Math.min(1, accelRate * dt);
     r.altitude = Math.max(0, r.altitude + r.velocity * dt);
-    r.animPhase += Math.max(2.2, Math.abs(r.velocity) * 1.15 + 1.8) * dt;
+    r.animPhase += Math.max(3.6, Math.abs(r.velocity) * 1.25 + 2.4) * dt;
     r.ropeSway *= Math.pow(0.08, dt);
 
-    if (r.altitude >= ROOFTOP_FLOOR) {
-      newFinishers.push({ rappeller: r, overshoot: r.altitude - ROOFTOP_FLOOR });
+    if (r.altitude >= topFloor) {
+      newFinishers.push({ rappeller: r, overshoot: r.altitude - topFloor });
     }
   }
 
@@ -319,7 +403,7 @@ export function stepRaceSimulation(sim: RaceSimulation, rawDt: number): RaceSimu
     const maxWinners = Math.min(sim.targetWinners, sim.rappellers.length);
     for (const { rappeller } of newFinishers) {
       if (sim.finishedIds.length >= maxWinners) break;
-      rappeller.altitude = ROOFTOP_FLOOR;
+      rappeller.altitude = topFloor;
       rappeller.velocity = 0;
       rappeller.state = 'finished';
       rappeller.eventLabel = 'ROOFTOP!';
@@ -366,7 +450,7 @@ export function fastForwardRace(sim: RaceSimulation, maxSteps = 10000): Rappelle
     for (const r of ranked) {
       if (sim.finishedIds.length >= count) break;
       if (r.state === 'finished') continue;
-      r.altitude = ROOFTOP_FLOOR;
+      r.altitude = sim.rooftopFloor;
       r.velocity = 0;
       r.state = 'finished';
       r.eventLabel = 'ROOFTOP!';
