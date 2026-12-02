@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { RegistrationRecord } from '../registrationService';
-import { buildSeatingMap, findNextOpenSeat, planMoveGuestToSeat } from '../seatingMap';
+import {
+  buildSeatingMap,
+  findNextOpenSeat,
+  planMoveGuestToSeat,
+  resolveTableSeatAssignment,
+} from '../seatingMap';
 
 function makeGuest(
   id: string,
@@ -97,5 +102,39 @@ describe('seatingMap', () => {
       { id: 'g1', tableNumber: 1, seatNumber: 2 },
       { id: 'g2', tableNumber: 1, seatNumber: 1 },
     ]);
+  });
+
+  it('uses two passes so earlier unseated guests never steal an explicit seat number', () => {
+    const records: RegistrationRecord[] = [
+      makeGuest('unseated', 'Unseated Earlier', 'Project Alpha', 1, null),
+      makeGuest('seat1', 'Rightful Seat 1', 'Project Alpha', 1, 1),
+    ];
+
+    const snapshot = buildSeatingMap(records);
+    const table1 = snapshot.tables[0];
+    expect(table1.seats[0].guest?.id).toBe('seat1');
+    expect(table1.seats[0].overflowGuests).toHaveLength(0);
+    expect(table1.seats[1].guest?.id).toBe('unseated');
+  });
+
+  it('enforces table capacity when assigning a table without an explicit seat and rejects seat without table', () => {
+    const fullTableRecords: RegistrationRecord[] = Array.from({ length: 10 }, (_, idx) =>
+      makeGuest(`g${idx + 1}`, `Guest ${idx + 1}`, 'Project Alpha', 1, idx + 1)
+    );
+    fullTableRecords.push(makeGuest('extra', 'Extra Guest', 'Project Alpha', null, null));
+
+    const overflowAttempt = resolveTableSeatAssignment(fullTableRecords, 'extra', 1, null);
+    expect(overflowAttempt.ok).toBe(false);
+    expect(overflowAttempt.error).toContain('full');
+
+    const seatWithoutTable = resolveTableSeatAssignment(fullTableRecords, 'extra', null, 3);
+    expect(seatWithoutTable.ok).toBe(false);
+
+    const openTableAssign = resolveTableSeatAssignment(fullTableRecords, 'extra', 2, null);
+    expect(openTableAssign).toMatchObject({
+      ok: true,
+      targetTable: 2,
+      targetSeat: 1,
+    });
   });
 });

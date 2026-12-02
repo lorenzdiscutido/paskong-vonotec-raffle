@@ -65,8 +65,10 @@ export function buildSeatingMap(
     }));
 
     const projectCounts = new Map<string, number>();
+    const unseatedGuests: RegistrationRecord[] = [];
     let verifiedCount = 0;
 
+    // Pass 1: place guests who already have explicit valid seat numbers so unseated guests cannot steal their seats
     for (const guest of guests) {
       totalAssigned += 1;
       if (guest.door_checked_in_at) {
@@ -85,12 +87,17 @@ export function buildSeatingMap(
           slot.overflowGuests.push(guest);
         }
       } else {
-        const firstEmpty = seats.find((s) => s.guest === null);
-        if (firstEmpty) {
-          firstEmpty.guest = guest;
-        } else {
-          seats[capacity - 1].overflowGuests.push(guest);
-        }
+        unseatedGuests.push(guest);
+      }
+    }
+
+    // Pass 2: place unseated or out-of-range guests into remaining empty slots (or overflow if table is full)
+    for (const guest of unseatedGuests) {
+      const firstEmpty = seats.find((s) => s.guest === null);
+      if (firstEmpty) {
+        firstEmpty.guest = guest;
+      } else {
+        seats[capacity - 1].overflowGuests.push(guest);
       }
     }
 
@@ -214,5 +221,97 @@ export function planMoveGuestToSeat(
     ok: true,
     updates: [{ id: moving.id, tableNumber: targetTable, seatNumber: targetSeat }],
     swappedWith: null,
+  };
+}
+
+export interface TableSeatAssignmentResult {
+  ok: boolean;
+  error?: string;
+  targetTable: number | null;
+  targetSeat: number | null;
+  updates: Array<{ id: string; tableNumber: number | null; seatNumber: number | null }>;
+  swappedWith?: RegistrationRecord | null;
+}
+
+export function resolveTableSeatAssignment(
+  records: RegistrationRecord[],
+  guestId: string,
+  targetTable: number | null,
+  targetSeat: number | null,
+  options?: { allowSwap?: boolean; seatsPerTable?: number }
+): TableSeatAssignmentResult {
+  const capacity = Math.max(1, options?.seatsPerTable ?? DEFAULT_SEATS_PER_TABLE);
+
+  if (targetTable === null && targetSeat === null) {
+    const moving = records.find((r) => r.id === guestId);
+    if (!moving) {
+      return { ok: false, error: 'Guest record not found.', targetTable: null, targetSeat: null, updates: [] };
+    }
+    return {
+      ok: true,
+      targetTable: null,
+      targetSeat: null,
+      updates: [{ id: guestId, tableNumber: null, seatNumber: null }],
+      swappedWith: null,
+    };
+  }
+
+  if (targetTable === null && targetSeat !== null) {
+    return {
+      ok: false,
+      error: 'Specify a table number when assigning a seat, or clear both to unassign.',
+      targetTable: null,
+      targetSeat: null,
+      updates: [],
+    };
+  }
+
+  const tableNum = targetTable as number;
+  if (!Number.isInteger(tableNum) || tableNum < 1) {
+    return { ok: false, error: 'Table number must be 1 or greater.', targetTable: null, targetSeat: null, updates: [] };
+  }
+
+  if (targetSeat === null) {
+    const others = records.filter((r) => r.id !== guestId);
+    const snapshot = buildSeatingMap(others, { seatsPerTable: capacity, minTables: tableNum });
+    const tableInfo = snapshot.tables.find((t) => t.tableNumber === tableNum);
+    if (tableInfo && tableInfo.occupiedCount >= capacity) {
+      return {
+        ok: false,
+        error: `Table ${tableNum} is already full (${capacity}/${capacity} seats).`,
+        targetTable: null,
+        targetSeat: null,
+        updates: [],
+      };
+    }
+    const openSlot = tableInfo?.seats.find((s) => s.guest === null);
+    if (!openSlot) {
+      return {
+        ok: false,
+        error: `Table ${tableNum} has no open seats available.`,
+        targetTable: null,
+        targetSeat: null,
+        updates: [],
+      };
+    }
+    const planned = planMoveGuestToSeat(records, guestId, tableNum, openSlot.seatNumber, options);
+    return {
+      ok: planned.ok,
+      error: planned.error,
+      targetTable: tableNum,
+      targetSeat: openSlot.seatNumber,
+      updates: planned.updates,
+      swappedWith: planned.swappedWith,
+    };
+  }
+
+  const planned = planMoveGuestToSeat(records, guestId, tableNum, targetSeat, options);
+  return {
+    ok: planned.ok,
+    error: planned.error,
+    targetTable: tableNum,
+    targetSeat,
+    updates: planned.updates,
+    swappedWith: planned.swappedWith,
   };
 }

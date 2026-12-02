@@ -1,6 +1,7 @@
 import Papa from 'papaparse';
 import { Participant, PullResult, RaffleSettings } from '../types/raffle';
 import { createId } from './rng';
+import { sanitizeCsvFormula } from './storage';
 
 const NAME_KEYS = ['name', 'fullname', 'full_name', 'participant', 'employee', 'guest', 'member', 'person'];
 const DEPT_KEYS = ['department', 'dept', 'team', 'group', 'division', 'unit', 'vision', 'branch'];
@@ -191,11 +192,11 @@ export function generateSampleCsv(): string {
 export function exportWinnersCsv(history: PullResult[]): string {
   const rows = history.map((item) => ({
     Timestamp: new Date(item.timestamp).toLocaleString(),
-    Round: item.roundLabel ?? '',
+    Round: sanitizeCsvFormula(item.roundLabel ?? ''),
     Rank: `#${item.finishRank}`,
-    Winner: item.participant.name,
-    Department: item.participant.department ?? '',
-    Title: item.participant.title ?? '',
+    Winner: sanitizeCsvFormula(item.participant.name),
+    Department: sanitizeCsvFormula(item.participant.department ?? ''),
+    Title: sanitizeCsvFormula(item.participant.title ?? ''),
     FinishTime:
       typeof item.finishTimeSeconds === 'number' ? `${item.finishTimeSeconds.toFixed(2)}s` : '',
     Status: item.status === 'won' ? 'Confirmed Winner' : 'Absent (Re-Raced)',

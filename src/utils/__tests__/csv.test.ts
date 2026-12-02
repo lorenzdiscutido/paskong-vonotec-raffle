@@ -128,4 +128,26 @@ describe('csv utilities', () => {
     const missingFields = parseSessionBackupJson(JSON.stringify({ participants: [] }));
     expect(missingFields.ok).toBe(false);
   });
+
+  it('escapes formula injection characters in exportWinnersCsv', () => {
+    const history: PullResult[] = [
+      {
+        id: 'pull-inj',
+        participant: {
+          id: 'p-inj',
+          name: '=CMD|calc',
+          department: '+Admin',
+          title: '@Boss',
+          weight: 1,
+          active: false,
+        },
+        timestamp: 1735100000000,
+        status: 'won',
+        finishRank: 1,
+        roundLabel: '-Grand',
+      },
+    ];
+    const csv = exportWinnersCsv(history);
+    expect(csv).toContain("'-Grand,#1,'=CMD|calc,'+Admin,'@Boss");
+  });
 });

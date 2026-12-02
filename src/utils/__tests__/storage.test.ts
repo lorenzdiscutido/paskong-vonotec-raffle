@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { loadFromStorage, saveToStorage } from '../storage';
+import { loadFromStorage, sanitizeCsvFormula, saveToStorage } from '../storage';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -40,5 +40,26 @@ describe('storage utilities', () => {
       ok: false,
       quotaExceeded: true,
     });
+  });
+
+  it('returns fallback when stored JSON parses to null and fallback is non-null', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn(() => 'null'),
+      setItem: vi.fn(),
+    });
+    const fallback = [{ id: 'default' }];
+    expect(loadFromStorage('null_key', fallback)).toBe(fallback);
+    expect(loadFromStorage<string | null>('nullable_key', null)).toBeNull();
+  });
+
+  it('neutralizes CSV formula prefixes without altering normal cells', () => {
+    expect(sanitizeCsvFormula('=SUM(A1:A2)')).toBe("'=SUM(A1:A2)");
+    expect(sanitizeCsvFormula('+1234')).toBe("'+1234");
+    expect(sanitizeCsvFormula('-1234')).toBe("'-1234");
+    expect(sanitizeCsvFormula('@cmd')).toBe("'@cmd");
+    expect(sanitizeCsvFormula('\tcmd')).toBe("'\tcmd");
+    expect(sanitizeCsvFormula('  =HYPERLINK()')).toBe("'  =HYPERLINK()");
+    expect(sanitizeCsvFormula('#1')).toBe('#1');
+    expect(sanitizeCsvFormula('Juan Dela Cruz')).toBe('Juan Dela Cruz');
   });
 });

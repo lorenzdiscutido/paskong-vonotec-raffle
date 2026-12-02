@@ -1,3 +1,4 @@
+import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import {
   EVENT_LANDING_CONFIG,
   EventLandingConfig,
@@ -5,6 +6,7 @@ import {
   SponsorItem,
 } from '../data/eventLanding';
 import { Participant } from '../types/raffle';
+import { sanitizeCsvFormula } from './storage';
 import { getSupabaseClient } from './supabaseClient';
 
 export type RegistrationSource = 'mobile' | 'kiosk';
@@ -431,18 +433,127 @@ export async function updateGuestSeating(
     patch.seat_number = seating.seatNumber;
   }
 
-  const { error } = await client.from('registrations').update(patch).eq('id', id);
+  const { data, error } = await client
+    .from('registrations')
+    .update(patch)
+    .eq('id', id)
+    .select('id');
   if (error) {
+    const code = (error as { code?: string }).code;
+    if (code === '23505' || error.message.toLowerCase().includes('unique')) {
+      return { ok: false, error: 'That seat was just assigned by another usher. Refreshing list...' };
+    }
     return { ok: false, error: error.message };
+  }
+  if (!Array.isArray(data) || data.length === 0) {
+    return { ok: false, error: 'Guest record not found or already deleted.' };
   }
   return { ok: true };
 }
 
-function escapeCsvCell(value: string): string {
-  if (/[",\r\n]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`;
+export async function moveOrSwapGuestSeat(
+  movingGuest: RegistrationRecord,
+  targetTable: number | null,
+  targetSeat: number | null,
+  options?: { allowSwap?: boolean; occupant?: RegistrationRecord | null }
+): Promise<{
+  ok: boolean;
+  updates: Array<{ id: string; tableNumber: number | null; seatNumber: number | null }>;
+  error?: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, updates: [], error: 'Supabase is not configured yet.' };
   }
-  return value;
+
+  const allowSwap = Boolean(options?.allowSwap);
+  const { data, error } = await client.rpc('move_or_swap_guest_seat', {
+    p_guest_id: movingGuest.id,
+    p_target_table: targetTable,
+    p_target_seat: targetSeat,
+    p_allow_swap: allowSwap,
+  });
+
+  if (!error) {
+    const rows = Array.isArray(data)
+      ? (data as Array<{ updated_id: string; table_number: number | null; seat_number: number | null }>)
+      : [];
+    return {
+      ok: true,
+      updates: rows.map((r) => ({
+        id: r.updated_id,
+        tableNumber: r.table_number,
+        seatNumber: r.seat_number,
+      })),
+    };
+  }
+
+  const code = (error as { code?: string }).code;
+  const msg = error.message || 'Failed to update seating.';
+  const missingRpc =
+    code === 'PGRST202' ||
+    code === '42883' ||
+    msg.toLowerCase().includes('move_or_swap_guest_seat');
+
+  if (!missingRpc) {
+    return { ok: false, updates: [], error: msg };
+  }
+
+  // Fallback when move_or_swap_guest_seat RPC is not yet deployed: perform reversible swap/move
+  const occupant = options?.occupant ?? null;
+  if (allowSwap && occupant && movingGuest.table_number != null && movingGuest.seat_number != null) {
+    const prevTable = movingGuest.table_number;
+    const prevSeat = movingGuest.seat_number;
+
+    const parkRes = await updateGuestSeating(movingGuest.id, { tableNumber: null, seatNumber: null });
+    if (!parkRes.ok) {
+      return { ok: false, updates: [], error: parkRes.error };
+    }
+    const moveOccupantRes = await updateGuestSeating(occupant.id, {
+      tableNumber: prevTable,
+      seatNumber: prevSeat,
+    });
+    if (!moveOccupantRes.ok) {
+      await updateGuestSeating(movingGuest.id, { tableNumber: prevTable, seatNumber: prevSeat });
+      return { ok: false, updates: [], error: moveOccupantRes.error };
+    }
+    const moveTargetRes = await updateGuestSeating(movingGuest.id, {
+      tableNumber: targetTable,
+      seatNumber: targetSeat,
+    });
+    if (!moveTargetRes.ok) {
+      await updateGuestSeating(occupant.id, { tableNumber: targetTable, seatNumber: targetSeat });
+      await updateGuestSeating(movingGuest.id, { tableNumber: prevTable, seatNumber: prevSeat });
+      return { ok: false, updates: [], error: moveTargetRes.error };
+    }
+    return {
+      ok: true,
+      updates: [
+        { id: movingGuest.id, tableNumber: targetTable, seatNumber: targetSeat },
+        { id: occupant.id, tableNumber: prevTable, seatNumber: prevSeat },
+      ],
+    };
+  }
+
+  const singleRes = await updateGuestSeating(movingGuest.id, {
+    tableNumber: targetTable,
+    seatNumber: targetSeat,
+  });
+  if (!singleRes.ok) {
+    return { ok: false, updates: [], error: singleRes.error };
+  }
+  return {
+    ok: true,
+    updates: [{ id: movingGuest.id, tableNumber: targetTable, seatNumber: targetSeat }],
+  };
+}
+
+function escapeCsvCell(value: string): string {
+  const safe = sanitizeCsvFormula(value);
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
 }
 
 export function exportRegistrationsCsv(records: RegistrationRecord[]): string {
@@ -544,27 +655,137 @@ export async function setRegistrationOpen(
   return { ok: true };
 }
 
-export function subscribeToRegistrationStatus(onChange: (open: boolean) => void): () => void {
+export interface AppSettingsUpdate {
+  registrationOpen?: boolean;
+  projectGroups?: string[];
+  eventConfig?: EventLandingConfig;
+}
+
+export interface AppSettingsSnapshot {
+  registrationOpen: boolean;
+  projectGroups: string[];
+  eventConfig: EventLandingConfig;
+  error?: string;
+}
+
+interface AppSettingsHub {
+  channel: RealtimeChannel;
+  listeners: Set<(update: AppSettingsUpdate) => void>;
+}
+
+const appSettingsHubs = new WeakMap<SupabaseClient, AppSettingsHub>();
+
+function parseAppSettingsRow(row: Record<string, unknown> | null): AppSettingsUpdate {
+  if (!row) return {};
+  const update: AppSettingsUpdate = {};
+  if (typeof row.registration_open === 'boolean') {
+    update.registrationOpen = row.registration_open;
+  }
+  if ('project_groups' in row) {
+    update.projectGroups = normalizeProjectGroups(row.project_groups);
+  }
+  if ('event_config' in row) {
+    update.eventConfig = normalizeEventLandingConfig(row.event_config);
+  }
+  return update;
+}
+
+export async function fetchAppSettingsSnapshot(): Promise<AppSettingsSnapshot> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return {
+      registrationOpen: true,
+      projectGroups: [...PROJECT_GROUPS],
+      eventConfig: normalizeEventLandingConfig(null),
+    };
+  }
+
+  try {
+    const { data, error } = await client
+      .from('app_settings')
+      .select('registration_open, project_groups, event_config')
+      .eq('key', 'event')
+      .maybeSingle();
+
+    if (error) {
+      return {
+        registrationOpen: true,
+        projectGroups: [...PROJECT_GROUPS],
+        eventConfig: normalizeEventLandingConfig(null),
+        error: error.message,
+      };
+    }
+
+    const row = (data as Record<string, unknown> | null) ?? null;
+    return {
+      registrationOpen:
+        row && typeof row.registration_open === 'boolean' ? row.registration_open : true,
+      projectGroups: normalizeProjectGroups(row?.project_groups),
+      eventConfig: normalizeEventLandingConfig(row?.event_config),
+    };
+  } catch (err) {
+    console.warn('[registration] Failed to fetch app settings snapshot:', err);
+    return {
+      registrationOpen: true,
+      projectGroups: [...PROJECT_GROUPS],
+      eventConfig: normalizeEventLandingConfig(null),
+    };
+  }
+}
+
+export function subscribeToAppSettings(
+  onChange: (update: AppSettingsUpdate) => void
+): () => void {
   const client = getSupabaseClient();
   if (!client) return () => {};
 
-  const channel = client
-    .channel(`app_settings_realtime_${++realtimeChannelSeq}`)
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'app_settings', filter: 'key=eq.event' },
-      (payload) => {
-        const nextRow = payload.new as { registration_open?: unknown } | null;
-        if (nextRow && typeof nextRow.registration_open === 'boolean') {
-          onChange(nextRow.registration_open);
+  let hub = appSettingsHubs.get(client);
+  if (!hub) {
+    const listeners = new Set<(update: AppSettingsUpdate) => void>();
+    const channel = client
+      .channel(`app_settings_shared_${++realtimeChannelSeq}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'app_settings', filter: 'key=eq.event' },
+        (payload) => {
+          const nextRow = (payload.new as Record<string, unknown> | null) ?? null;
+          const update = parseAppSettingsRow(nextRow);
+          if (
+            update.registrationOpen === undefined &&
+            update.projectGroups === undefined &&
+            update.eventConfig === undefined
+          ) {
+            return;
+          }
+          for (const listener of listeners) {
+            listener(update);
+          }
         }
-      }
-    )
-    .subscribe();
+      )
+      .subscribe();
+    hub = { channel, listeners };
+    appSettingsHubs.set(client, hub);
+  }
+
+  hub.listeners.add(onChange);
 
   return () => {
-    void client.removeChannel(channel);
+    const activeHub = appSettingsHubs.get(client);
+    if (!activeHub) return;
+    activeHub.listeners.delete(onChange);
+    if (activeHub.listeners.size === 0) {
+      appSettingsHubs.delete(client);
+      void client.removeChannel(activeHub.channel);
+    }
   };
+}
+
+export function subscribeToRegistrationStatus(onChange: (open: boolean) => void): () => void {
+  return subscribeToAppSettings((update) => {
+    if (typeof update.registrationOpen === 'boolean') {
+      onChange(update.registrationOpen);
+    }
+  });
 }
 
 export function normalizeProjectGroups(raw: unknown): string[] {
@@ -632,26 +853,11 @@ export async function saveProjectGroups(
 }
 
 export function subscribeToProjectGroups(onChange: (projects: string[]) => void): () => void {
-  const client = getSupabaseClient();
-  if (!client) return () => {};
-
-  const channel = client
-    .channel(`app_settings_projects_${++realtimeChannelSeq}`)
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'app_settings', filter: 'key=eq.event' },
-      (payload) => {
-        const nextRow = payload.new as { project_groups?: unknown } | null;
-        if (nextRow && 'project_groups' in nextRow) {
-          onChange(normalizeProjectGroups(nextRow.project_groups));
-        }
-      }
-    )
-    .subscribe();
-
-  return () => {
-    void client.removeChannel(channel);
-  };
+  return subscribeToAppSettings((update) => {
+    if (update.projectGroups) {
+      onChange(update.projectGroups);
+    }
+  });
 }
 
 function pickString(value: unknown, fallback: string): string {
@@ -776,26 +982,11 @@ export async function saveEventLandingConfig(
 export function subscribeToEventLandingConfig(
   onChange: (config: EventLandingConfig) => void
 ): () => void {
-  const client = getSupabaseClient();
-  if (!client) return () => {};
-
-  const channel = client
-    .channel(`app_settings_event_config_${++realtimeChannelSeq}`)
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'app_settings', filter: 'key=eq.event' },
-      (payload) => {
-        const nextRow = payload.new as { event_config?: unknown } | null;
-        if (nextRow && 'event_config' in nextRow) {
-          onChange(normalizeEventLandingConfig(nextRow.event_config));
-        }
-      }
-    )
-    .subscribe();
-
-  return () => {
-    void client.removeChannel(channel);
-  };
+  return subscribeToAppSettings((update) => {
+    if (update.eventConfig) {
+      onChange(update.eventConfig);
+    }
+  });
 }
 
 function canonicalEmailKey(email: string): string | null {

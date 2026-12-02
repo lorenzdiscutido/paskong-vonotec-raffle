@@ -8,7 +8,11 @@ export function loadFromStorage<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    const parsed = JSON.parse(raw) as T | null;
+    if (parsed === null && fallback !== null) {
+      return fallback;
+    }
+    return parsed as T;
   } catch (err) {
     console.warn(`[storage] Failed to load "${key}", using fallback:`, err);
     return fallback;
@@ -23,6 +27,7 @@ export function saveToStorage<T>(
     localStorage.setItem(key, JSON.stringify(value));
     return { ok: true, quotaExceeded: false };
   } catch (err) {
+    console.warn(`[storage] Failed to save "${key}":`, err);
     const isQuota =
       err instanceof DOMException &&
       (err.name === 'QuotaExceededError' ||
@@ -30,4 +35,11 @@ export function saveToStorage<T>(
         err.code === 22);
     return { ok: false, quotaExceeded: isQuota };
   }
+}
+
+export function sanitizeCsvFormula(value: string): string {
+  if (/^[\t\r ]*[=+\-@]/.test(value) || /^[\t\r]/.test(value)) {
+    return `'${value}`;
+  }
+  return value;
 }

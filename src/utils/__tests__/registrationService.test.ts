@@ -20,6 +20,10 @@ import {
   recoverGuestPass,
   saveEventLandingConfig,
   saveProjectGroups,
+  subscribeToEventLandingConfig,
+  subscribeToProjectGroups,
+  subscribeToRegistrationStatus,
+  updateGuestSeating,
 } from '../registrationService';
 
 afterEach(() => {
@@ -396,5 +400,61 @@ describe('registrationService', () => {
     const offlineSave = await saveEventLandingConfig(custom);
     expect(offlineSave.ok).toBe(false);
     expect(offlineSave.config.venue).toBe('Shangri-La BGC');
+  });
+
+  it('neutralizes CSV formula cells, multiplexes app_settings realtime onto one channel, and rejects 0-row seating updates', async () => {
+    const formulaCsv = exportRegistrationsCsv([
+      {
+        id: 'u-inj',
+        full_name: '=HYPERLINK("http://bad")',
+        email: '+plus@vonotec.com',
+        contact_number: '-09171234567',
+        source: 'mobile',
+        project_name: '@Alpha',
+        table_number: 1,
+        seat_number: 1,
+        created_at: '2026-12-01T09:00:00Z',
+      },
+    ]);
+    expect(formulaCsv).toContain("'=HYPERLINK");
+    expect(formulaCsv).toContain("'+plus@vonotec.com");
+    expect(formulaCsv).toContain("'-09171234567");
+    expect(formulaCsv).toContain("'@Alpha");
+
+    const fakeChannel = {
+      on: vi.fn().mockReturnThis(),
+      subscribe: vi.fn().mockReturnThis(),
+    };
+    const fakeClient = createClient(
+      'https://example.supabase.co',
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.placeholder'
+    );
+    const channelSpy = vi
+      .spyOn(fakeClient, 'channel')
+      .mockReturnValue(fakeChannel as unknown as ReturnType<typeof fakeClient.channel>);
+    const removeSpy = vi.spyOn(fakeClient, 'removeChannel').mockResolvedValue('ok');
+    vi.spyOn(supabaseClientModule, 'getSupabaseClient').mockReturnValue(fakeClient);
+
+    const u1 = subscribeToRegistrationStatus(() => {});
+    const u2 = subscribeToProjectGroups(() => {});
+    const u3 = subscribeToEventLandingConfig(() => {});
+    expect(channelSpy).toHaveBeenCalledTimes(1);
+
+    u1();
+    u2();
+    expect(removeSpy).not.toHaveBeenCalled();
+    u3();
+    expect(removeSpy).toHaveBeenCalledTimes(1);
+
+    const selectMock = vi.fn().mockResolvedValue({ data: [], error: null });
+    const eqMock = vi.fn().mockReturnValue({ select: selectMock });
+    const updateMock = vi.fn().mockReturnValue({ eq: eqMock });
+    vi.spyOn(fakeClient, 'from').mockReturnValue({
+      update: updateMock,
+    } as unknown as ReturnType<typeof fakeClient.from>);
+
+    const missingUpdate = await updateGuestSeating('deleted-id', { tableNumber: 2, seatNumber: 1 });
+    expect(missingUpdate.ok).toBe(false);
+    expect(missingUpdate.error).toContain('not found');
   });
 });

@@ -27,27 +27,23 @@ import { EventDetailsEditor } from './EventDetailsEditor';
 import { EVENT_LANDING_CONFIG, EventLandingConfig, PROJECT_GROUPS } from '../data/eventLanding';
 import { downloadTextFile } from '../utils/csv';
 import { formatQrPayload } from '../utils/gateScanner';
-import { downloadPartyPassPng, printPartyPass } from '../utils/passImage';
-import { buildSeatingMap, planMoveGuestToSeat } from '../utils/seatingMap';
+import { downloadPartyPassPng, prewarmPartyPassPng, printPartyPass } from '../utils/passImage';
+import { buildSeatingMap, resolveTableSeatAssignment } from '../utils/seatingMap';
 import { isSupabaseConfigured } from '../utils/supabaseClient';
 import {
   RegistrationRecord,
   deleteRegistration,
   exportRegistrationsCsv,
-  fetchEventLandingConfig,
-  fetchProjectGroups,
-  fetchRegistrationOpen,
+  fetchAppSettingsSnapshot,
   fetchRegistrations,
   findSuspiciousDuplicateIds,
+  moveOrSwapGuestSeat,
   registerAttendee,
   saveProjectGroups,
   setRegistrationOpen as updateRegistrationOpen,
   signOutAdmin,
-  subscribeToEventLandingConfig,
-  subscribeToProjectGroups,
-  subscribeToRegistrationStatus,
+  subscribeToAppSettings,
   subscribeToRegistrations,
-  updateGuestSeating,
 } from '../utils/registrationService';
 
 interface RegistrationKioskViewProps {
@@ -145,29 +141,46 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
 
   useEffect(() => {
     if (!supabaseReady) return;
+    let cancelled = false;
     void refreshList();
-    void fetchRegistrationOpen().then(({ open }) => setRegistrationOpen(open));
-    void fetchProjectGroups().then(({ projects }) => setProjectGroups(projects));
-    void fetchEventLandingConfig().then(({ config }) => setEventConfig(config));
+    void fetchAppSettingsSnapshot().then((snap) => {
+      if (cancelled) return;
+      setRegistrationOpen(snap.registrationOpen);
+      setProjectGroups(snap.projectGroups);
+      setEventConfig(snap.eventConfig);
+    });
     const unsubRegs = subscribeToRegistrations(() => {
       void refreshList();
     });
-    const unsubStatus = subscribeToRegistrationStatus((open) => {
-      setRegistrationOpen(open);
-    });
-    const unsubProjects = subscribeToProjectGroups((projects) => {
-      setProjectGroups(projects);
-    });
-    const unsubEventConfig = subscribeToEventLandingConfig((config) => {
-      setEventConfig(config);
+    const unsubSettings = subscribeToAppSettings((update) => {
+      if (typeof update.registrationOpen === 'boolean') {
+        setRegistrationOpen(update.registrationOpen);
+      }
+      if (update.projectGroups) {
+        setProjectGroups(update.projectGroups);
+      }
+      if (update.eventConfig) {
+        setEventConfig(update.eventConfig);
+      }
     });
     return () => {
+      cancelled = true;
       unsubRegs();
-      unsubStatus();
-      unsubProjects();
-      unsubEventConfig();
+      unsubSettings();
     };
   }, [supabaseReady, refreshList]);
+
+  useEffect(() => {
+    if (projectGroups.length > 0 && !projectGroups.includes(projectName)) {
+      setProjectName(projectGroups[0]);
+    }
+  }, [projectGroups, projectName]);
+
+  useEffect(() => {
+    if (issuedPass) {
+      void prewarmPartyPassPng(issuedPass, eventConfig);
+    }
+  }, [issuedPass, eventConfig]);
 
   const handleToggleRegistrationOpen = async () => {
     if (!supabaseReady || togglingOpen) return;
@@ -249,60 +262,51 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
       return;
     }
 
-    if (parsedTable !== null && parsedSeat !== null) {
-      let plan = planMoveGuestToSeat(records, rec.id, parsedTable, parsedSeat, {
-        allowSwap: false,
+    let plan = resolveTableSeatAssignment(records, rec.id, parsedTable, parsedSeat, {
+      allowSwap: false,
+    });
+    let allowSwap = false;
+    if (!plan.ok && parsedTable !== null && parsedSeat !== null) {
+      const swapPlan = resolveTableSeatAssignment(records, rec.id, parsedTable, parsedSeat, {
+        allowSwap: true,
       });
-      if (!plan.ok) {
-        const swapPlan = planMoveGuestToSeat(records, rec.id, parsedTable, parsedSeat, {
-          allowSwap: true,
-        });
-        if (swapPlan.ok && swapPlan.swappedWith) {
-          const confirmed = window.confirm(
-            `${plan.error} Swap seats with ${swapPlan.swappedWith.full_name}?`
-          );
-          if (!confirmed) return;
-          plan = swapPlan;
-        } else {
-          setLoadError(plan.error ?? 'Cannot move guest to that seat.');
-          return;
-        }
+      if (swapPlan.ok && swapPlan.swappedWith) {
+        const confirmed = window.confirm(
+          `${plan.error} Swap seats with ${swapPlan.swappedWith.full_name}?`
+        );
+        if (!confirmed) return;
+        plan = swapPlan;
+        allowSwap = true;
       }
+    }
 
-      for (const upd of plan.updates) {
-        const res = await updateGuestSeating(upd.id, {
-          tableNumber: upd.tableNumber,
-          seatNumber: upd.seatNumber,
-        });
-        if (!res.ok) {
-          setLoadError(res.error ?? 'Failed to update seating.');
-          return;
-        }
-      }
+    if (!plan.ok) {
+      setLoadError(plan.error ?? 'Cannot move guest to that seat.');
+      return;
+    }
 
-      const updateMap = new Map(plan.updates.map((u) => [u.id, u]));
-      setRecords((prev) =>
-        prev.map((r) => {
-          const u = updateMap.get(r.id);
-          return u ? { ...r, table_number: u.tableNumber, seat_number: u.seatNumber } : r;
-        })
-      );
+    if (plan.updates.length === 0) {
       setEditingSeatingId(null);
       return;
     }
 
-    const res = await updateGuestSeating(rec.id, {
-      tableNumber: parsedTable,
-      seatNumber: parsedSeat,
+    const res = await moveOrSwapGuestSeat(rec, plan.targetTable, plan.targetSeat, {
+      allowSwap,
+      occupant: plan.swappedWith ?? null,
     });
     if (!res.ok) {
       setLoadError(res.error ?? 'Failed to update seating.');
+      void refreshList();
       return;
     }
+
+    const appliedUpdates = res.updates.length > 0 ? res.updates : plan.updates;
+    const updateMap = new Map(appliedUpdates.map((u) => [u.id, u]));
     setRecords((prev) =>
-      prev.map((r) =>
-        r.id === rec.id ? { ...r, table_number: parsedTable, seat_number: parsedSeat } : r
-      )
+      prev.map((r) => {
+        const u = updateMap.get(r.id);
+        return u ? { ...r, table_number: u.tableNumber, seat_number: u.seatNumber } : r;
+      })
     );
     setEditingSeatingId(null);
   };
@@ -556,9 +560,16 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
                     type="button"
                     disabled={savingProjects}
                     onClick={async () => {
+                      const lines = projectsDraft
+                        .split(/\r?\n/)
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      if (lines.length === 0) {
+                        setLoadError('Enter at least one project or group name before saving.');
+                        return;
+                      }
                       setSavingProjects(true);
                       setLoadError(null);
-                      const lines = projectsDraft.split(/\r?\n/);
                       const res = await saveProjectGroups(lines);
                       setSavingProjects(false);
                       if (!res.ok) {

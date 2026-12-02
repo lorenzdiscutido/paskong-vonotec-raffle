@@ -6,6 +6,7 @@ import {
   Clock,
   Lock,
   MapPin,
+  Search,
   Shirt,
   UserPlus,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ interface GuestLandingPageProps {
   registrationOpen?: boolean;
   eventConfig?: EventLandingConfig;
   onProceedToForm: () => void;
+  onFindMyPass?: () => void;
 }
 
 export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
@@ -27,6 +29,7 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
   registrationOpen = true,
   eventConfig,
   onProceedToForm,
+  onFindMyPass,
 }) => {
   const cfg = eventConfig ?? EVENT_LANDING_CONFIG;
   const isClosedForNewGuests = !registrationOpen && !hasSavedPass;
@@ -158,6 +161,19 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
                 </span>
               )}
             </div>
+
+            {!hasSavedPass && onFindMyPass && (
+              <div>
+                <button
+                  type="button"
+                  onClick={onFindMyPass}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300 hover:text-amber-200 cursor-pointer transition"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>Already registered? Find My Pass</span>
+                </button>
+              </div>
+            )}
 
             <p className="text-xs text-slate-300/85 leading-relaxed max-w-md">
               {isClosedForNewGuests

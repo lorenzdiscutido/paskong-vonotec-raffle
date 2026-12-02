@@ -104,7 +104,17 @@ async function renderPartyPassCanvas(
   ctx.fill();
 
   try {
-    const logo = await loadImage('/vonotec-logo.png');
+    const requestedUrl = eventConfig.logoUrl.trim() || '/vonotec-logo.png';
+    let logo: HTMLImageElement;
+    try {
+      logo = await loadImage(requestedUrl);
+    } catch {
+      if (requestedUrl !== '/vonotec-logo.png') {
+        logo = await loadImage('/vonotec-logo.png');
+      } else {
+        throw new Error('Default logo load failed');
+      }
+    }
     const maxLogoW = 110;
     const maxLogoH = 26;
     const ratio = Math.min(maxLogoW / logo.width, maxLogoH / logo.height);
@@ -228,17 +238,86 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
   return new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
 }
 
-export async function downloadPartyPassPng(
+const MAX_PASS_CACHE_ENTRIES = 10;
+const passBlobCache = new Map<string, Blob>();
+const passInflightCache = new Map<
+  string,
+  Promise<{ canvas: HTMLCanvasElement | null; blob: Blob | null }>
+>();
+
+function makePassCacheKey(pass: RegistrationRecord, eventConfig: EventLandingConfig): string {
+  return JSON.stringify([
+    pass.id,
+    pass.full_name,
+    pass.email ?? '',
+    pass.contact_number ?? '',
+    pass.project_name ?? '',
+    pass.table_number ?? null,
+    pass.seat_number ?? null,
+    eventConfig.logoUrl,
+    eventConfig.eventTitlePrimary,
+    eventConfig.eventTitleAccent,
+    eventConfig.tagline,
+  ]);
+}
+
+function storeCachedBlob(key: string, blob: Blob | null): void {
+  if (!blob) return;
+  if (passBlobCache.has(key)) {
+    passBlobCache.delete(key);
+  } else if (passBlobCache.size >= MAX_PASS_CACHE_ENTRIES) {
+    const oldest = passBlobCache.keys().next().value;
+    if (oldest !== undefined) passBlobCache.delete(oldest);
+  }
+  passBlobCache.set(key, blob);
+}
+
+async function getOrRenderPass(
+  pass: RegistrationRecord,
+  eventConfig: EventLandingConfig = EVENT_LANDING_CONFIG
+): Promise<{ canvas: HTMLCanvasElement | null; blob: Blob | null }> {
+  const key = makePassCacheKey(pass, eventConfig);
+  const existing = passInflightCache.get(key);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const canvas = await renderPartyPassCanvas(pass, eventConfig);
+    if (!canvas) return { canvas: null, blob: null };
+    const blob = await canvasToPngBlob(canvas);
+    storeCachedBlob(key, blob);
+    return { canvas, blob };
+  })();
+
+  passInflightCache.set(key, task);
+  try {
+    return await task;
+  } finally {
+    passInflightCache.delete(key);
+  }
+}
+
+export async function prewarmPartyPassPng(
   pass: RegistrationRecord,
   eventConfig: EventLandingConfig = EVENT_LANDING_CONFIG
 ): Promise<void> {
-  const canvas = await renderPartyPassCanvas(pass, eventConfig);
-  if (!canvas) return;
+  const key = makePassCacheKey(pass, eventConfig);
+  if (passBlobCache.has(key)) return;
+  try {
+    await getOrRenderPass(pass, eventConfig);
+  } catch (err) {
+    console.warn('[pass] Background pass prewarm failed:', err);
+  }
+}
 
+function triggerBlobOrCanvasDownload(
+  blob: Blob | null,
+  canvas: HTMLCanvasElement | null,
+  filename: string
+): void {
+  if (!blob && !canvas) return;
   const link = document.createElement('a');
-  link.download = makePassFilename(pass);
+  link.download = filename;
 
-  const blob = await canvasToPngBlob(canvas);
   if (blob) {
     const objectUrl = URL.createObjectURL(blob);
     link.href = objectUrl;
@@ -249,47 +328,87 @@ export async function downloadPartyPassPng(
     return;
   }
 
-  link.href = canvas.toDataURL('image/png');
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  if (canvas) {
+    link.href = canvas.toDataURL('image/png');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+}
+
+export async function downloadPartyPassPng(
+  pass: RegistrationRecord,
+  eventConfig: EventLandingConfig = EVENT_LANDING_CONFIG
+): Promise<void> {
+  const key = makePassCacheKey(pass, eventConfig);
+  const filename = makePassFilename(pass);
+  const cachedBlob = passBlobCache.get(key) ?? null;
+  if (cachedBlob) {
+    triggerBlobOrCanvasDownload(cachedBlob, null, filename);
+    return;
+  }
+  const { canvas, blob } = await getOrRenderPass(pass, eventConfig);
+  triggerBlobOrCanvasDownload(blob, canvas, filename);
+}
+
+async function tryNativeShareBlob(
+  blob: Blob,
+  pass: RegistrationRecord,
+  eventConfig: EventLandingConfig,
+  filename: string
+): Promise<'shared' | 'fallback'> {
+  if (
+    typeof navigator === 'undefined' ||
+    typeof navigator.share !== 'function' ||
+    typeof navigator.canShare !== 'function'
+  ) {
+    return 'fallback';
+  }
+  const file = new File([blob], filename, { type: 'image/png' });
+  if (!navigator.canShare({ files: [file] })) {
+    return 'fallback';
+  }
+  try {
+    await navigator.share({
+      title: `${eventConfig.eventTitlePrimary} ${eventConfig.eventTitleAccent} Pass`.trim(),
+      text: `${pass.full_name} — Official Christmas Party Pass`,
+      files: [file],
+    });
+    return 'shared';
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return 'shared';
+    }
+    console.warn('[pass] Web Share failed, falling back to PNG download:', err);
+    return 'fallback';
+  }
 }
 
 export async function sharePartyPassPng(
   pass: RegistrationRecord,
   eventConfig: EventLandingConfig = EVENT_LANDING_CONFIG
 ): Promise<'shared' | 'downloaded'> {
-  const canvas = await renderPartyPassCanvas(pass, eventConfig);
-  if (!canvas) return 'downloaded';
-
+  const key = makePassCacheKey(pass, eventConfig);
   const filename = makePassFilename(pass);
-  const blob = await canvasToPngBlob(canvas);
 
-  if (
-    blob &&
-    typeof navigator !== 'undefined' &&
-    typeof navigator.share === 'function' &&
-    typeof navigator.canShare === 'function'
-  ) {
-    const file = new File([blob], filename, { type: 'image/png' });
-    if (navigator.canShare({ files: [file] })) {
-      try {
-        await navigator.share({
-          title: `${eventConfig.eventTitlePrimary} ${eventConfig.eventTitleAccent} Pass`.trim(),
-          text: `${pass.full_name} — Official Christmas Party Pass`,
-          files: [file],
-        });
-        return 'shared';
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          return 'shared';
-        }
-        console.warn('[pass] Web Share failed, falling back to PNG download:', err);
-      }
-    }
+  // Use cached blob synchronously when prewarmed so iOS Safari transient activation stays valid
+  const cachedBlob = passBlobCache.get(key);
+  if (cachedBlob) {
+    const shareOutcome = await tryNativeShareBlob(cachedBlob, pass, eventConfig, filename);
+    if (shareOutcome === 'shared') return 'shared';
+    triggerBlobOrCanvasDownload(cachedBlob, null, filename);
+    return 'downloaded';
   }
 
-  await downloadPartyPassPng(pass, eventConfig);
+  const { canvas, blob } = await getOrRenderPass(pass, eventConfig);
+  if (!canvas && !blob) return 'downloaded';
+
+  if (blob) {
+    const shareOutcome = await tryNativeShareBlob(blob, pass, eventConfig, filename);
+    if (shareOutcome === 'shared') return 'shared';
+  }
+
+  triggerBlobOrCanvasDownload(blob, canvas, filename);
   return 'downloaded';
 }
 
@@ -297,16 +416,33 @@ export async function printPartyPass(
   pass: RegistrationRecord,
   eventConfig: EventLandingConfig = EVENT_LANDING_CONFIG
 ): Promise<void> {
-  const canvas = await renderPartyPassCanvas(pass, eventConfig);
-  if (!canvas) return;
-  const dataUrl = canvas.toDataURL('image/png');
-
+  // Open popup synchronously inside user click gesture before async canvas/QR work
   const popup = window.open('', '_blank', 'width=640,height=920');
   if (!popup) {
     throw new Error('Pop-up blocked. Please allow pop-ups to print the party pass.');
   }
 
   const doc = popup.document;
+  doc.open();
+  doc.write(
+    '<!doctype html><html><head><title>Preparing Party Pass...</title></head><body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;color:#0e1f38;">Preparing party pass...</body></html>'
+  );
+  doc.close();
+
+  let canvas: HTMLCanvasElement | null;
+  try {
+    canvas = await renderPartyPassCanvas(pass, eventConfig);
+  } catch (err) {
+    popup.close();
+    throw err;
+  }
+
+  if (!canvas) {
+    popup.close();
+    return;
+  }
+
+  const dataUrl = canvas.toDataURL('image/png');
   doc.open();
   doc.write(
     `<!doctype html><html><head><title>Paskong Vonotec Pass</title><style>

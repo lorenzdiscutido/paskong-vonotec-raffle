@@ -38,6 +38,7 @@ interface GateScannerViewProps {
 
 export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = false }) => {
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraBusy, setCameraBusy] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameras, setCameras] = useState<Array<{ id: string; label: string }>>([]);
   const [selectedCameraId, setSelectedCameraId] = useState<string>('');
@@ -54,6 +55,11 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const mountedRef = useRef(true);
+  const cameraChainRef = useRef<Promise<void>>(Promise.resolve());
+  const camerasRef = useRef(cameras);
+  useEffect(() => {
+    camerasRef.current = cameras;
+  }, [cameras]);
   const recordsRef = useRef<RegistrationRecord[]>(records);
   useEffect(() => {
     recordsRef.current = records;
@@ -64,6 +70,7 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
   const refreshRoster = useCallback(async () => {
     if (!supabaseReady) return;
     const { records: rows, error } = await fetchRegistrations();
+    if (!mountedRef.current) return;
     if (error) {
       console.warn('[gateScanner] Failed to refresh roster:', error);
       return;
@@ -73,12 +80,17 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
 
   const handleFlushQueue = useCallback(async () => {
     if (!supabaseReady) return;
-    setSyncingQueue(true);
+    if (mountedRef.current) setSyncingQueue(true);
     const { syncedCount, remaining, forbiddenCount, droppedCount } = await flushGateQueue();
+    if (!mountedRef.current) return;
     setSyncingQueue(false);
     setQueueCount(remaining);
     if (forbiddenCount > 0) {
       setCameraError('Admin session expired — please sign in again to sync queued passes.');
+    } else if (droppedCount > 0) {
+      setCameraError(
+        `${droppedCount} queued scan${droppedCount > 1 ? 's were' : ' was'} not found in live registrations and could not be checked in.`
+      );
     }
     if (syncedCount > 0) {
       setStats((s) => ({ ...s, verified: s.verified + syncedCount }));
@@ -137,6 +149,12 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
       lastScanRef.current = { raw, at: now };
 
       const rawResult = await checkInGate(raw);
+      if (!mountedRef.current) return;
+      if (rawResult.storageWarning) {
+        setCameraError(
+          'Browser storage is full or restricted — keep this tab open until queued scans finish syncing.'
+        );
+      }
       const cachedMatch =
         rawResult.outcome === 'queued' && rawResult.id
           ? recordsRef.current.find((r) => r.id === rawResult.id)
@@ -169,13 +187,23 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
     [refreshRoster]
   );
 
-  const stopCamera = useCallback(async () => {
+  const stopCameraInternal = useCallback(async () => {
     const instance = scannerRef.current;
     scannerRef.current = null;
-    setCameraActive(false);
-    setTorchSupported(false);
-    setTorchOn(false);
+    if (mountedRef.current) {
+      setCameraActive(false);
+      setTorchSupported(false);
+      setTorchOn(false);
+    }
     if (instance) {
+      try {
+        const torch = instance.getRunningTrackCameraCapabilities().torchFeature();
+        if (torch.isSupported() && torch.value()) {
+          await torch.apply(false);
+        }
+      } catch {
+        // Torch capability unavailable or stream already ended
+      }
       try {
         await instance.stop();
       } catch (err) {
@@ -189,73 +217,103 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
     }
   }, []);
 
+  const enqueueCameraOp = useCallback((op: () => Promise<void>) => {
+    if (mountedRef.current) setCameraBusy(true);
+    const next = cameraChainRef.current.then(op, op).finally(() => {
+      if (mountedRef.current) setCameraBusy(false);
+    });
+    cameraChainRef.current = next;
+    return next;
+  }, []);
+
+  const stopCamera = useCallback(
+    () => enqueueCameraOp(stopCameraInternal),
+    [enqueueCameraOp, stopCameraInternal]
+  );
+
   const startCamera = useCallback(
-    async (explicitCameraId?: string) => {
-      setCameraError(null);
-      if (scannerRef.current) {
-        await stopCamera();
-      }
-      try {
-        let activeList = cameras;
-        if (activeList.length === 0) {
-          try {
-            const devices = await Html5Qrcode.getCameras();
-            if (mountedRef.current && devices.length > 0) {
-              activeList = devices.map((d, idx) => ({
-                id: d.id,
-                label: d.label?.trim() || `Camera ${idx + 1}`,
-              }));
-              setCameras(activeList);
-            }
-          } catch (camErr) {
-            console.warn('[gateScanner] Could not enumerate cameras:', camErr);
-          }
-        }
+    (explicitCameraId?: string) =>
+      enqueueCameraOp(async () => {
+        if (!mountedRef.current) return;
+        setCameraError(null);
+        await stopCameraInternal();
+        if (!mountedRef.current) return;
 
-        const chosenId = explicitCameraId || selectedCameraId;
-        const cameraConfig: string | MediaTrackConstraints = chosenId
-          ? chosenId
-          : { facingMode: 'environment' };
-
-        const qr = new Html5Qrcode(SCANNER_REGION_ID);
-        scannerRef.current = qr;
-        await qr.start(
-          cameraConfig,
-          { fps: 10, qrbox: { width: 240, height: 240 } },
-          (decodedText) => {
-            void processScan(decodedText);
-          },
-          () => {
-            // Ignore per-frame decode misses
-          }
-        );
-        if (!mountedRef.current) {
-          await stopCamera();
-          return;
-        }
-        setCameraActive(true);
+        let qr: Html5Qrcode | null = null;
         try {
-          const caps = qr.getRunningTrackCameraCapabilities();
-          const torch = caps.torchFeature();
-          setTorchSupported(torch.isSupported());
-          setTorchOn(Boolean(torch.value()));
-        } catch (torchErr) {
-          console.warn('[gateScanner] Torch capability check unavailable:', torchErr);
-          setTorchSupported(false);
+          let activeList = camerasRef.current;
+          if (activeList.length === 0) {
+            try {
+              const devices = await Html5Qrcode.getCameras();
+              if (!mountedRef.current) return;
+              if (devices.length > 0) {
+                activeList = devices.map((d, idx) => ({
+                  id: d.id,
+                  label: d.label?.trim() || `Camera ${idx + 1}`,
+                }));
+                camerasRef.current = activeList;
+                setCameras(activeList);
+              }
+            } catch (camErr) {
+              console.warn('[gateScanner] Could not enumerate cameras:', camErr);
+            }
+          }
+          if (!mountedRef.current) return;
+
+          const chosenId = explicitCameraId ?? selectedCameraId;
+          const cameraConfig: string | MediaTrackConstraints = chosenId
+            ? chosenId
+            : { facingMode: 'environment' };
+
+          qr = new Html5Qrcode(SCANNER_REGION_ID);
+          scannerRef.current = qr;
+          await qr.start(
+            cameraConfig,
+            { fps: 10, qrbox: { width: 240, height: 240 } },
+            (decodedText) => {
+              void processScan(decodedText);
+            },
+            () => {
+              // Ignore per-frame decode misses
+            }
+          );
+          if (!mountedRef.current) {
+            await stopCameraInternal();
+            return;
+          }
+          setCameraActive(true);
+          try {
+            const caps = qr.getRunningTrackCameraCapabilities();
+            const torch = caps.torchFeature();
+            setTorchSupported(torch.isSupported());
+            setTorchOn(Boolean(torch.value()));
+          } catch (torchErr) {
+            console.warn('[gateScanner] Torch capability check unavailable:', torchErr);
+            setTorchSupported(false);
+          }
+        } catch (err) {
+          if (scannerRef.current === qr) {
+            scannerRef.current = null;
+          }
+          if (qr) {
+            try {
+              qr.clear();
+            } catch {
+              // Ignore cleanup failure when start rejected
+            }
+          }
+          if (!mountedRef.current) return;
+          setCameraActive(false);
+          const msg =
+            err instanceof Error
+              ? err.message
+              : typeof err === 'string' && err.trim()
+              ? err
+              : 'Could not access camera. Check browser camera permissions or use manual lookup below.';
+          setCameraError(msg);
         }
-      } catch (err) {
-        scannerRef.current = null;
-        setCameraActive(false);
-        const msg =
-          err instanceof Error
-            ? err.message
-            : typeof err === 'string' && err.trim()
-            ? err
-            : 'Could not access camera. Check browser camera permissions or use manual lookup below.';
-        setCameraError(msg);
-      }
-    },
-    [cameras, selectedCameraId, processScan, stopCamera]
+      }),
+    [enqueueCameraOp, stopCameraInternal, selectedCameraId, processScan]
   );
 
   const handleToggleTorch = useCallback(async () => {
@@ -264,10 +322,10 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
     const next = !torchOn;
     try {
       await instance.getRunningTrackCameraCapabilities().torchFeature().apply(next);
-      setTorchOn(next);
+      if (mountedRef.current) setTorchOn(next);
     } catch (err) {
       console.warn('[gateScanner] Failed to toggle flashlight:', err);
-      setCameraError('Could not toggle flashlight on this camera.');
+      if (mountedRef.current) setCameraError('Could not toggle flashlight on this camera.');
     }
   }, [cameraActive, torchSupported, torchOn]);
 
@@ -275,9 +333,9 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      void stopCamera();
+      void enqueueCameraOp(stopCameraInternal);
     };
-  }, [stopCamera]);
+  }, [enqueueCameraOp, stopCameraInternal]);
 
   const filteredRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -410,18 +468,20 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
                 {cameraActive ? (
                   <button
                     type="button"
+                    disabled={cameraBusy}
                     onClick={() => void stopCamera()}
-                    className="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    className="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     <CameraOff className="w-4 h-4" /> Stop Camera
                   </button>
                 ) : (
                   <button
                     type="button"
+                    disabled={cameraBusy}
                     onClick={() => void startCamera()}
-                    className="vonotec-festive-btn px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    className="vonotec-festive-btn px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
-                    <Camera className="w-4 h-4" /> Start Camera
+                    <Camera className="w-4 h-4" /> {cameraBusy ? 'Starting...' : 'Start Camera'}
                   </button>
                 )}
               </div>
@@ -437,6 +497,7 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
                 </label>
                 <select
                   id="scanner-camera-select"
+                  disabled={cameraBusy}
                   value={selectedCameraId}
                   onChange={(e) => {
                     const nextId = e.target.value;
@@ -445,7 +506,7 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
                       void startCamera(nextId);
                     }
                   }}
-                  className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-amber-400"
+                  className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-amber-400 disabled:opacity-50"
                 >
                   <option value="">Auto (Rear Camera)</option>
                   {cameras.map((cam) => (

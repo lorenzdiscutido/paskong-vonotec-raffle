@@ -22,18 +22,14 @@ import { EVENT_LANDING_CONFIG, EventLandingConfig, PROJECT_GROUPS } from '../dat
 import { isSupabaseConfigured } from '../utils/supabaseClient';
 import {
   RegistrationRecord,
-  fetchEventLandingConfig,
-  fetchProjectGroups,
-  fetchRegistrationOpen,
+  fetchAppSettingsSnapshot,
   getGuestPassStatus,
   recoverGuestPass,
   registerAttendee,
-  subscribeToEventLandingConfig,
-  subscribeToProjectGroups,
-  subscribeToRegistrationStatus,
+  subscribeToAppSettings,
 } from '../utils/registrationService';
 import { formatQrPayload } from '../utils/gateScanner';
-import { printPartyPass, sharePartyPassPng } from '../utils/passImage';
+import { prewarmPartyPassPng, printPartyPass, sharePartyPassPng } from '../utils/passImage';
 import { STORAGE_KEYS, loadFromStorage, saveToStorage } from '../utils/storage';
 
 const GUEST_PASS_KEY = `${STORAGE_KEYS.settings}_guest_pass_v1`;
@@ -90,37 +86,35 @@ export const RegistrationMobileView: React.FC = () => {
   useEffect(() => {
     if (!supabaseReady) return;
     let cancelled = false;
-    void fetchRegistrationOpen().then(({ open }) => {
-      if (!cancelled) setRegistrationOpen(open);
+    void fetchAppSettingsSnapshot().then((snap) => {
+      if (cancelled) return;
+      setRegistrationOpen(snap.registrationOpen);
+      setProjectGroups(snap.projectGroups);
+      setEventConfig(snap.eventConfig);
     });
-    void fetchProjectGroups().then(({ projects }) => {
-      if (!cancelled) setProjectGroups(projects);
-    });
-    void fetchEventLandingConfig().then(({ config }) => {
-      if (!cancelled) setEventConfig(config);
-    });
-    const unsubStatus = subscribeToRegistrationStatus((open) => {
-      setRegistrationOpen(open);
-    });
-    const unsubProjects = subscribeToProjectGroups((projects) => {
-      setProjectGroups(projects);
-    });
-    const unsubEventConfig = subscribeToEventLandingConfig((config) => {
-      setEventConfig(config);
+    const unsubSettings = subscribeToAppSettings((update) => {
+      if (typeof update.registrationOpen === 'boolean') {
+        setRegistrationOpen(update.registrationOpen);
+      }
+      if (update.projectGroups) {
+        setProjectGroups(update.projectGroups);
+      }
+      if (update.eventConfig) {
+        setEventConfig(update.eventConfig);
+      }
     });
     return () => {
       cancelled = true;
-      unsubStatus();
-      unsubProjects();
-      unsubEventConfig();
+      unsubSettings();
     };
   }, [supabaseReady]);
 
   useEffect(() => {
     if (savedPass) {
       saveToStorage(GUEST_PASS_KEY, savedPass);
+      void prewarmPartyPassPng(savedPass, eventConfig);
     }
-  }, [savedPass]);
+  }, [savedPass, eventConfig]);
 
   // Sync pass existence & door check-in status with Supabase; clear stale local pass if deleted
   useEffect(() => {
@@ -237,7 +231,16 @@ export const RegistrationMobileView: React.FC = () => {
         savedPassName={savedPass?.full_name}
         registrationOpen={registrationOpen}
         eventConfig={eventConfig}
-        onProceedToForm={() => setShowForm(true)}
+        onProceedToForm={() => {
+          setErrorMsg(null);
+          setRecoverMode(false);
+          setShowForm(true);
+        }}
+        onFindMyPass={() => {
+          setErrorMsg(null);
+          setRecoverMode(true);
+          setShowForm(true);
+        }}
       />
     );
   }
@@ -446,7 +449,7 @@ export const RegistrationMobileView: React.FC = () => {
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="e.g. Juan Dela Cruz"
                 autoComplete="name"
-                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-base sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
               />
             </div>
 
@@ -462,7 +465,7 @@ export const RegistrationMobileView: React.FC = () => {
                 required
                 value={projectName}
                 onChange={(e) => setProjectName(e.target.value)}
-                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:border-amber-400"
+                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-base sm:text-sm text-white focus:outline-none focus:border-amber-400"
               >
                 <option value="" disabled>
                   Select your project...
@@ -506,7 +509,7 @@ export const RegistrationMobileView: React.FC = () => {
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="e.g. juan@email.com"
                 autoComplete="email"
-                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-base sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
               />
             </div>
 
@@ -525,7 +528,7 @@ export const RegistrationMobileView: React.FC = () => {
                 onChange={(e) => setContactNumber(e.target.value)}
                 placeholder="e.g. 0917 123 4567"
                 autoComplete="tel"
-                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-base sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
               />
             </div>
 
@@ -596,7 +599,7 @@ export const RegistrationMobileView: React.FC = () => {
                 onChange={(e) => setRecoverName(e.target.value)}
                 placeholder="e.g. Juan Dela Cruz"
                 autoComplete="name"
-                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-base sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
               />
             </div>
 
@@ -614,7 +617,7 @@ export const RegistrationMobileView: React.FC = () => {
                 value={recoverContact}
                 onChange={(e) => setRecoverContact(e.target.value)}
                 placeholder="e.g. juan@email.com or 0917 123 4567"
-                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-base sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
               />
             </div>
 
@@ -640,10 +643,13 @@ export const RegistrationMobileView: React.FC = () => {
                 onClick={() => {
                   setErrorMsg(null);
                   setRecoverMode(false);
+                  if (!registrationOpen) {
+                    setShowForm(false);
+                  }
                 }}
                 className="text-xs font-semibold text-slate-300 hover:text-amber-200 cursor-pointer transition"
               >
-                New guest? Back to Registration
+                {registrationOpen ? 'New guest? Back to Registration' : 'Back to Event Details'}
               </button>
             </div>
           </form>

@@ -599,45 +599,39 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
       return placedCount;
     };
 
-    const renderFrame = (now: number) => {
-      rafId = requestAnimationFrame(renderFrame);
+    const advanceSimulationWithCatchUp = (
+      sim: RaceSimulation,
+      totalDt: number,
+      now: number,
+      playAudio: boolean
+    ) => {
       const cur = propsRef.current;
+      let remaining = Math.min(totalDt, 5.0);
+      while (remaining > 0.0001) {
+        const stepDt = Math.min(0.05, remaining);
+        remaining -= stepDt;
 
-      if (cur.stage === 'reveal_single' || cur.stage === 'summary_multi') {
-        lastTimestamp = now;
-        return;
-      }
-
-      const rawDt = Math.min(0.05, Math.max(0.001, (now - lastTimestamp) / 1000));
-      lastTimestamp = now;
-      elapsedTotal += rawDt;
-      const bounds = getBuildingBounds(cssWidth);
-
-      // 1. Step live race simulation when racing
-      const sim = simRef.current;
-      let leaderboard: RappellerState[] = [];
-
-      if (cur.stage === 'racing' && sim) {
         if (!sim.isComplete) {
           const prevCountdownCeil = lastCountdownCeilRef.current;
-          stepRaceSimulation(sim, rawDt);
+          stepRaceSimulation(sim, stepDt);
 
           if (sim.countdown > 0) {
             const nextCeil = Math.ceil(sim.countdown);
             if (nextCeil < prevCountdownCeil && nextCeil > 0) {
               lastCountdownCeilRef.current = nextCeil;
-              wishSound.playCountdownTick(false);
+              if (playAudio) wishSound.playCountdownTick(false);
             }
           }
 
           if (sim.lastEventSfx === 'start') {
-            wishSound.playCountdownTick(true);
+            if (playAudio) wishSound.playCountdownTick(true);
             cur.onCaptionChange?.('Rappellers racing up the 100-story Skyscraper!');
           } else if (sim.lastEventSfx === 'photo') {
             lastHeartbeatTimeRef.current = now;
-            wishSound.playPhotoFinishHeartbeat();
+            if (playAudio) wishSound.playPhotoFinishHeartbeat();
             cur.onCaptionChange?.('PHOTO FINISH AT THE ROOFTOP!');
           } else if (
+            playAudio &&
             sim.isPhotoFinish &&
             sim.countdown <= 0 &&
             now - lastHeartbeatTimeRef.current > 850
@@ -645,6 +639,7 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
             lastHeartbeatTimeRef.current = now;
             wishSound.playPhotoFinishHeartbeat();
           } else if (
+            playAudio &&
             (sim.lastEventSfx === 'boost' || sim.lastEventSfx === 'slip') &&
             now - lastSfxTimeRef.current > 360
           ) {
@@ -656,7 +651,7 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
             }
           }
         } else if (!completedCalledRef.current) {
-          completeHoldRef.current += rawDt;
+          completeHoldRef.current += stepDt;
           if (completeHoldRef.current >= 0.85) {
             completedCalledRef.current = true;
             const finalWinners = getRaceLeaderboard(sim).slice(
@@ -664,8 +659,33 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
               Math.min(sim.targetWinners, sim.rappellers.length)
             );
             cur.onRaceComplete(finalWinners);
+            break;
           }
         }
+      }
+    };
+
+    const renderFrame = (now: number) => {
+      rafId = requestAnimationFrame(renderFrame);
+      const cur = propsRef.current;
+
+      if (cur.stage === 'reveal_single' || cur.stage === 'summary_multi') {
+        lastTimestamp = now;
+        return;
+      }
+
+      const frameDelta = Math.max(0.001, (now - lastTimestamp) / 1000);
+      const rawDt = Math.min(0.05, frameDelta);
+      lastTimestamp = now;
+      elapsedTotal += rawDt;
+      const bounds = getBuildingBounds(cssWidth);
+
+      // 1. Step live race simulation when racing (catching up across rAF throttling)
+      const sim = simRef.current;
+      let leaderboard: RappellerState[] = [];
+
+      if (cur.stage === 'racing' && sim) {
+        advanceSimulationWithCatchUp(sim, frameDelta, now, true);
 
         leaderboard = getRaceLeaderboard(sim);
         const leaderAlt = leaderboard[0]?.altitude ?? 0;
@@ -777,6 +797,7 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
       ctx.fill();
 
       // Real night city skyline photo backdrop (with parallax & Vonotec navy color grade)
+      const topFloor = sim?.rooftopFloor ?? ROOFTOP_FLOOR;
       if (skylineImg.complete && skylineImg.naturalWidth > 0) {
         const imgScale = Math.max(
           cssWidth / skylineImg.naturalWidth,
@@ -785,7 +806,7 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
         const drawW = skylineImg.naturalWidth * imgScale;
         const drawH = skylineImg.naturalHeight * imgScale;
         const drawX = (cssWidth - drawW) * 0.5;
-        const parallaxY = ((camAlt / ROOFTOP_FLOOR) * (drawH - cssHeight)) * 0.45;
+        const parallaxY = ((camAlt / topFloor) * (drawH - cssHeight)) * 0.45;
         const drawY = cssHeight - drawH + parallaxY;
 
         ctx.save();
@@ -808,7 +829,6 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
       // =========================================================================
       // 3. MAIN DYNAMIC-STORY TALL SKYSCRAPER FACADE, LIT WINDOWS & ROOFTOP FINISH
       // =========================================================================
-      const topFloor = sim?.rooftopFloor ?? ROOFTOP_FLOOR;
       const bldgLeft = bounds.left;
       const bldgRight = bounds.right;
       const bldgWidth = bounds.width;
@@ -1170,8 +1190,21 @@ export const SummitRaceCanvas: React.FC<SummitRaceCanvasProps> = ({
 
     rafId = requestAnimationFrame(renderFrame);
 
+    // Keep race timer advancing if the tab is occluded/backgrounded where rAF pauses
+    const bgTimer = window.setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) return;
+      const cur = propsRef.current;
+      const sim = simRef.current;
+      if (cur.stage !== 'racing' || !sim) return;
+      const now = performance.now();
+      const dt = Math.max(0.001, (now - lastTimestamp) / 1000);
+      lastTimestamp = now;
+      advanceSimulationWithCatchUp(sim, dt, now, false);
+    }, 250);
+
     return () => {
       cancelAnimationFrame(rafId);
+      window.clearInterval(bgTimer);
       resizeObserver?.disconnect();
       window.removeEventListener('resize', handleResize);
     };

@@ -154,4 +154,71 @@ describe('gateScanner', () => {
       seatNumber: 4,
     });
   });
+
+  it('preserves offline scans queued concurrently while flushGateQueue is in-flight and warns on storage failure', async () => {
+    const storage = createStorageMock();
+    vi.stubGlobal('window', { localStorage: storage });
+
+    const fakeClient = createClient(
+      'https://example.supabase.co',
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.placeholder'
+    );
+    const id1 = '123e4567-e89b-12d3-a456-426614174011';
+    const id2 = '123e4567-e89b-12d3-a456-426614174012';
+
+    vi.stubGlobal('navigator', { onLine: false });
+    await checkInGate(`PV2026:${id1}`);
+    expect(getGateQueueCount()).toBe(1);
+
+    vi.stubGlobal('navigator', { onLine: true });
+    let resolveRpc!: (val: {
+      data: unknown;
+      error: null;
+      count: null;
+      status: number;
+      statusText: string;
+      success: true;
+    }) => void;
+    vi.spyOn(fakeClient, 'rpc').mockImplementationOnce(
+      (() =>
+        new Promise((resolve) => {
+          resolveRpc = resolve;
+        })) as unknown as typeof fakeClient.rpc
+    );
+    vi.spyOn(supabaseClientModule, 'getSupabaseClient').mockReturnValue(fakeClient);
+
+    const flushPromise = flushGateQueue();
+
+    // Queue id2 offline while id1 flush RPC is still in-flight
+    vi.stubGlobal('navigator', { onLine: false });
+    await checkInGate(`PV2026:${id2}`);
+
+    vi.stubGlobal('navigator', { onLine: true });
+    resolveRpc({
+      data: [{ outcome: 'checked_in', id: id1, full_name: 'Guest 1' }],
+      error: null,
+      count: null,
+      status: 200,
+      statusText: 'OK',
+      success: true,
+    });
+
+    const flushResult = await flushPromise;
+    expect(flushResult).toEqual({
+      syncedCount: 1,
+      remaining: 1,
+      forbiddenCount: 0,
+      droppedCount: 0,
+    });
+    expect(getGateQueueCount()).toBe(1);
+
+    // Storage failure sets storageWarning: true while preserving session memory queue
+    vi.spyOn(storage, 'setItem').mockImplementation(() => {
+      throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+    });
+    vi.stubGlobal('navigator', { onLine: false });
+    const id3 = '123e4567-e89b-12d3-a456-426614174013';
+    const warnRes = await checkInGate(`PV2026:${id3}`);
+    expect(warnRes).toEqual({ outcome: 'queued', id: id3, storageWarning: true });
+  });
 });

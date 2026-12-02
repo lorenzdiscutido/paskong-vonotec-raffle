@@ -205,12 +205,18 @@ function MainStageApp({
   const [modalTab, setModalTab] = useState<'participants' | 'history' | 'settings'>('participants');
   const [alertBanner, setAlertBanner] = useState<string | null>(null);
   const [externalProjectorActive, setExternalProjectorActive] = useState(false);
+  const [remoteProjectorStage, setRemoteProjectorStage] = useState<WishStage>('idle');
 
   const syncRef = useRef<ReturnType<typeof createWishSyncChannel> | null>(null);
   const completedSeqRef = useRef(-1);
   const externalProjectorSeenRef = useRef(0);
   const projectorInstanceIdRef = useRef(createId());
   const dataVersionRef = useRef(0);
+  const lastLocalEditAtRef = useRef(0);
+  const dataStateRef = useRef({ participants, history, settings });
+  useEffect(() => {
+    dataStateRef.current = { participants, history, settings };
+  }, [participants, history, settings]);
   const reRaceSlotRef = useRef<{
     replacePullId: string;
     returnToSummary: boolean;
@@ -588,8 +594,12 @@ function MainStageApp({
       if (msg.type === 'PROJECTOR_HEARTBEAT') {
         if (msg.senderId && msg.senderId === instanceId) return;
         if (!isProjector) {
+          const wasActive = externalProjectorSeenRef.current > 0;
           externalProjectorSeenRef.current = Date.now();
           setExternalProjectorActive(true);
+          if (!wasActive) {
+            channel.post({ type: 'REQUEST_STATE' });
+          }
         }
         return;
       }
@@ -598,6 +608,7 @@ function MainStageApp({
         if (!isProjector) {
           externalProjectorSeenRef.current = 0;
           setExternalProjectorActive(false);
+          setRemoteProjectorStage('idle');
         }
         return;
       }
@@ -606,6 +617,42 @@ function MainStageApp({
         !isProjector && Date.now() - externalProjectorSeenRef.current < 5000;
       const cur = latestRef.current;
       switch (msg.type) {
+        case 'STAGE_CAPTION':
+          if (yieldedToProjector) {
+            setWishCaption((prev) => (prev === msg.wishCaption ? prev : msg.wishCaption));
+          }
+          break;
+        case 'STATE_SNAPSHOT':
+          if (yieldedToProjector) {
+            const snap = msg.payload;
+            setRemoteProjectorStage((prev) => (prev === snap.stage ? prev : snap.stage));
+            setCurrentBatch((prev) =>
+              JSON.stringify(prev) === JSON.stringify(snap.currentBatch) ? prev : snap.currentBatch
+            );
+            setRevealIndex((prev) => (prev === snap.revealIndex ? prev : snap.revealIndex));
+            setWishCaption((prev) => (prev === snap.wishCaption ? prev : snap.wishCaption));
+
+            const snapVer = snap.dataVersion ?? 0;
+            const canApplyData =
+              Date.now() - lastLocalEditAtRef.current > 1500 &&
+              (snapVer === 0 || snapVer >= lastLocalEditAtRef.current);
+            if (canApplyData) {
+              const curData = dataStateRef.current;
+              if (JSON.stringify(curData.participants) !== JSON.stringify(snap.participants)) {
+                dataStateRef.current.participants = snap.participants;
+                setParticipants(snap.participants);
+              }
+              if (JSON.stringify(curData.history) !== JSON.stringify(snap.history)) {
+                dataStateRef.current.history = snap.history;
+                setHistory(snap.history);
+              }
+              if (JSON.stringify(curData.settings) !== JSON.stringify(snap.settings)) {
+                dataStateRef.current.settings = snap.settings;
+                setSettings(snap.settings);
+              }
+            }
+          }
+          break;
         case 'REQUEST_STATE':
           if (!yieldedToProjector) postSnapshot();
           break;
@@ -669,6 +716,7 @@ function MainStageApp({
         ) {
           externalProjectorSeenRef.current = 0;
           setExternalProjectorActive(false);
+          setRemoteProjectorStage('idle');
         }
       }, 2500);
     }
@@ -698,10 +746,132 @@ function MainStageApp({
     syncRef.current?.post({ type: 'STAGE_CAPTION', wishCaption });
   }, [wishCaption, isProjector]);
 
+  const broadcastAdminDataUpdate = useCallback(
+    (patch: {
+      participants?: Participant[];
+      history?: PullResult[];
+      settings?: RaffleSettings;
+    }) => {
+      const version = Math.max(dataVersionRef.current + 1, lastLocalEditAtRef.current + 1, Date.now());
+      lastLocalEditAtRef.current = version;
+      dataVersionRef.current = version;
+      if (!isProjector && Date.now() - externalProjectorSeenRef.current < 5000) {
+        syncRef.current?.post({ type: 'CMD_UPDATE_DATA', ...patch, dataVersion: version });
+      }
+    },
+    [isProjector]
+  );
+
+  const handleSetParticipants: React.Dispatch<React.SetStateAction<Participant[]>> = useCallback(
+    (updater) => {
+      const next =
+        typeof updater === 'function' ? updater(dataStateRef.current.participants) : updater;
+      dataStateRef.current = { ...dataStateRef.current, participants: next };
+      setParticipants(next);
+      broadcastAdminDataUpdate({ participants: next });
+    },
+    [broadcastAdminDataUpdate]
+  );
+
+  const handleSetHistory: React.Dispatch<React.SetStateAction<PullResult[]>> = useCallback(
+    (updater) => {
+      const next = typeof updater === 'function' ? updater(dataStateRef.current.history) : updater;
+      dataStateRef.current = { ...dataStateRef.current, history: next };
+      setHistory(next);
+      broadcastAdminDataUpdate({ history: next });
+    },
+    [broadcastAdminDataUpdate]
+  );
+
+  const handleSetSettings: React.Dispatch<React.SetStateAction<RaffleSettings>> = useCallback(
+    (updater) => {
+      const next = typeof updater === 'function' ? updater(dataStateRef.current.settings) : updater;
+      dataStateRef.current = { ...dataStateRef.current, settings: next };
+      setSettings(next);
+      broadcastAdminDataUpdate({ settings: next });
+    },
+    [broadcastAdminDataUpdate]
+  );
+
+  const isYieldedToProjector = () =>
+    !isProjector && Date.now() - externalProjectorSeenRef.current < 5000;
+
+  const handleStageStartRace = (requestedCount: number) => {
+    if (isYieldedToProjector()) {
+      if (eligibleParticipants.length === 0) {
+        setAlertBanner('No active rappellers left! Paste names or upload a CSV list.');
+        openModalWithTab('participants');
+        return;
+      }
+      wishSound.playUiClick();
+      syncRef.current?.post({
+        type: 'CMD_START_RACE',
+        count: Math.max(1, Math.min(requestedCount, eligibleParticipants.length)),
+      });
+      return;
+    }
+    triggerRace(requestedCount);
+  };
+
+  const handleStageSkipRace = () => {
+    if (isYieldedToProjector()) {
+      wishSound.playUiClick();
+      syncRef.current?.post({ type: 'CMD_SKIP_RACE' });
+      return;
+    }
+    handleSkipRace();
+  };
+
+  const handleStageAdvanceSingle = () => {
+    if (isYieldedToProjector()) {
+      wishSound.playUiClick();
+      syncRef.current?.post({ type: 'CMD_ADVANCE_REVEAL' });
+      return;
+    }
+    handleAdvanceSingle();
+  };
+
+  const handleStageSkipRevealToEnd = () => {
+    if (isYieldedToProjector()) {
+      wishSound.playUiClick();
+      syncRef.current?.post({ type: 'CMD_SKIP_TO_END' });
+      return;
+    }
+    handleSkipRevealToEnd();
+  };
+
+  const handleStageCloseSummary = () => {
+    if (isYieldedToProjector()) {
+      wishSound.playUiClick();
+      syncRef.current?.post({ type: 'CMD_CLOSE_SUMMARY' });
+      return;
+    }
+    wishSound.playUiClick();
+    setStage('idle');
+  };
+
+  const handleStageMarkAbsent = (pullId: string) => {
+    if (isYieldedToProjector()) {
+      wishSound.playUiClick();
+      syncRef.current?.post({ type: 'CMD_MARK_ABSENT', pullId });
+      return;
+    }
+    handleMarkAbsent(pullId);
+  };
+
+  const handleStageReRaceAbsent = (pullId: string) => {
+    if (isYieldedToProjector()) {
+      wishSound.playUiClick();
+      syncRef.current?.post({ type: 'CMD_RERACE_ABSENT', pullId });
+      return;
+    }
+    handleReRaceAbsent(pullId);
+  };
+
   const handleResetDemo = () => {
-    setParticipants(DEFAULT_PARTICIPANTS);
-    setHistory([]);
-    setSettings(DEFAULT_SETTINGS);
+    handleSetParticipants(DEFAULT_PARTICIPANTS);
+    handleSetHistory([]);
+    handleSetSettings(DEFAULT_SETTINGS);
   };
 
   const toggleFullscreen = () => {
@@ -802,7 +972,7 @@ function MainStageApp({
               <button
                 type="button"
                 aria-label="Toggle Audio"
-                onClick={() => setSettings((s) => ({ ...s, soundEnabled: !s.soundEnabled }))}
+                onClick={() => handleSetSettings((s) => ({ ...s, soundEnabled: !s.soundEnabled }))}
                 className="w-8 h-8 rounded-full bg-slate-950/60 hover:bg-slate-900 border border-white/25 flex items-center justify-center text-white cursor-pointer transition"
               >
                 {settings.soundEnabled ? (
@@ -861,8 +1031,21 @@ function MainStageApp({
           )}
 
           {!isProjector && externalProjectorActive && (
-            <div className="mx-auto px-5 py-1.5 rounded-full bg-sky-950/90 border border-sky-400/50 text-sky-100 text-xs font-medium shadow-lg">
-              Clean Projector window active — remote race commands route to the Projector tab.
+            <div className="mx-auto px-5 py-1.5 rounded-full bg-sky-950/90 border border-sky-400/50 text-sky-100 text-xs font-medium shadow-lg flex items-center gap-3">
+              <span>
+                {remoteProjectorStage === 'racing'
+                  ? `Projector Racing Live${wishCaption ? `: ${wishCaption}` : '...'}`
+                  : 'Clean Projector window active — controls & edits sync live to the Projector.'}
+              </span>
+              {remoteProjectorStage === 'racing' && (
+                <button
+                  type="button"
+                  onClick={handleStageSkipRace}
+                  className="px-2.5 py-0.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-bold cursor-pointer transition"
+                >
+                  Skip to Photo Finish
+                </button>
+              )}
             </div>
           )}
 
@@ -934,7 +1117,7 @@ function MainStageApp({
                     type="button"
                     onClick={() => {
                       wishSound.playUiClick();
-                      setSettings((s) => ({ ...s, raceDurationSeconds: secs }));
+                      handleSetSettings((s) => ({ ...s, raceDurationSeconds: secs }));
                     }}
                     className={`px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer transition ${
                       settings.raceDurationSeconds === secs
@@ -949,7 +1132,7 @@ function MainStageApp({
                   value={settings.raceDurationSeconds}
                   min={5}
                   max={300}
-                  onChange={(secs) => setSettings((s) => ({ ...s, raceDurationSeconds: secs }))}
+                  onChange={(secs) => handleSetSettings((s) => ({ ...s, raceDurationSeconds: secs }))}
                   inputClassName="w-16 px-2.5 py-1.5 rounded-full bg-slate-950 border border-slate-600 text-xs text-center text-amber-200 font-bold focus:outline-none focus:border-amber-400"
                 />
               </div>
@@ -967,7 +1150,7 @@ function MainStageApp({
                       maxLength={48}
                       value={settings.currentRoundLabel}
                       onChange={(e) =>
-                        setSettings((s) => ({ ...s, currentRoundLabel: e.target.value }))
+                        handleSetSettings((s) => ({ ...s, currentRoundLabel: e.target.value }))
                       }
                       placeholder="Optional round label (e.g. Minor Prize 1)"
                       className="flex-1 px-3 py-1.5 rounded-full bg-slate-950/90 border border-slate-700 text-xs text-amber-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
@@ -1000,14 +1183,18 @@ function MainStageApp({
 
                 <button
                   type="button"
-                  disabled={eligibleParticipants.length < 1}
-                  onClick={() => triggerRace(clampedWinnerCount)}
-                  className="vonotec-festive-btn px-8 py-3.5 rounded-full text-sm sm:text-base font-extrabold flex items-center gap-2 cursor-pointer"
+                  disabled={
+                    eligibleParticipants.length < 1 ||
+                    (!isProjector && externalProjectorActive && remoteProjectorStage !== 'idle')
+                  }
+                  onClick={() => handleStageStartRace(clampedWinnerCount)}
+                  className="vonotec-festive-btn px-8 py-3.5 rounded-full text-sm sm:text-base font-extrabold flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Flag className="w-4 h-4 text-amber-200" />
                   <span>
-                    Start Rappelling Race
-                    {clampedWinnerCount > 1 ? ` (Top ${clampedWinnerCount})` : ''}
+                    {!isProjector && externalProjectorActive && remoteProjectorStage !== 'idle'
+                      ? 'Race In Progress on Projector...'
+                      : `Start Rappelling Race${clampedWinnerCount > 1 ? ` (Top ${clampedWinnerCount})` : ''}`}
                   </span>
                 </button>
               </div>
@@ -1056,18 +1243,15 @@ function MainStageApp({
       {/* 3. Rooftop Champion Spotlight & Multi-Winner Podium */}
       <Suspense fallback={null}>
         <SplashRevealOverlay
-          stage={stage}
+          stage={!isProjector && externalProjectorActive ? remoteProjectorStage : stage}
           results={currentBatch}
           currentIndex={revealIndex}
           theme={settings.theme}
-          onAdvanceSingle={handleAdvanceSingle}
-          onSkipToEnd={handleSkipRevealToEnd}
-          onCloseSummary={() => {
-            wishSound.playUiClick();
-            setStage('idle');
-          }}
-          onMarkAbsent={handleMarkAbsent}
-          onReRaceAbsent={handleReRaceAbsent}
+          onAdvanceSingle={handleStageAdvanceSingle}
+          onSkipToEnd={handleStageSkipRevealToEnd}
+          onCloseSummary={handleStageCloseSummary}
+          onMarkAbsent={handleStageMarkAbsent}
+          onReRaceAbsent={handleStageReRaceAbsent}
           onCardUnveiled={() => wishSound.playCardUnveil()}
         />
       </Suspense>
@@ -1080,11 +1264,11 @@ function MainStageApp({
             initialTab={modalTab}
             onClose={() => setModalOpen(false)}
             participants={participants}
-            setParticipants={setParticipants}
+            setParticipants={handleSetParticipants}
             history={history}
-            setHistory={setHistory}
+            setHistory={handleSetHistory}
             settings={settings}
-            setSettings={setSettings}
+            setSettings={handleSetSettings}
             onResetDemo={handleResetDemo}
             onPlayClick={() => wishSound.playUiClick()}
           />

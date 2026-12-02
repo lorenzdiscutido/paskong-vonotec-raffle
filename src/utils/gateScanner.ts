@@ -26,6 +26,7 @@ export interface GateCheckInResult {
   projectName?: string | null;
   tableNumber?: number | null;
   seatNumber?: number | null;
+  storageWarning?: boolean;
 }
 
 export function formatQrPayload(registrationId: string): string {
@@ -41,23 +42,61 @@ export function parseQrPayload(raw: string): string | null {
   return UUID_REGEX.test(candidate) ? candidate.toLowerCase() : null;
 }
 
+let memoryFallbackQueue: GateQueueItem[] = [];
+let memoryQueueDirty = false;
+
+function isValidQueueItem(item: unknown): item is GateQueueItem {
+  return (
+    Boolean(item) &&
+    typeof item === 'object' &&
+    typeof (item as GateQueueItem).id === 'string' &&
+    UUID_REGEX.test((item as GateQueueItem).id) &&
+    typeof (item as GateQueueItem).ts === 'number' &&
+    Number.isFinite((item as GateQueueItem).ts)
+  );
+}
+
 function readQueue(): GateQueueItem[] {
+  if (memoryQueueDirty) {
+    return [...memoryFallbackQueue];
+  }
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return [];
-    const parsed = JSON.parse(window.localStorage.getItem(GATE_QUEUE_KEY) || '[]');
-    return Array.isArray(parsed) ? (parsed as GateQueueItem[]) : [];
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return [...memoryFallbackQueue];
+    }
+    const raw = window.localStorage.getItem(GATE_QUEUE_KEY);
+    if (!raw) {
+      memoryFallbackQueue = [];
+      return [];
+    }
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      memoryFallbackQueue = [];
+      return [];
+    }
+    const valid = parsed.filter(isValidQueueItem);
+    memoryFallbackQueue = valid;
+    return valid;
   } catch (err) {
     console.warn('[gateScanner] Failed to read gate queue:', err);
-    return [];
+    return [...memoryFallbackQueue];
   }
 }
 
-function writeQueue(items: GateQueueItem[]): void {
+function writeQueue(items: GateQueueItem[]): boolean {
+  memoryFallbackQueue = [...items];
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (typeof window === 'undefined' || !window.localStorage) {
+      memoryQueueDirty = true;
+      return false;
+    }
     window.localStorage.setItem(GATE_QUEUE_KEY, JSON.stringify(items));
+    memoryQueueDirty = false;
+    return true;
   } catch (err) {
     console.warn('[gateScanner] Failed to persist gate queue:', err);
+    memoryQueueDirty = true;
+    return false;
   }
 }
 
@@ -71,12 +110,13 @@ export function getGateQueueCount(): number {
   return readQueue().length;
 }
 
-function enqueueGateScan(id: string): void {
+function enqueueGateScan(id: string): boolean {
   const q = readQueue();
   if (!q.some((item) => item.id === id)) {
     q.push({ id, ts: Date.now() });
-    writeQueue(q);
+    return writeQueue(q);
   }
+  return writeQueue(q);
 }
 
 export async function checkInGate(rawOrId: string): Promise<GateCheckInResult> {
@@ -91,8 +131,8 @@ export async function checkInGate(rawOrId: string): Promise<GateCheckInResult> {
   }
 
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    enqueueGateScan(id);
-    return { outcome: 'queued', id };
+    const persisted = enqueueGateScan(id);
+    return persisted ? { outcome: 'queued', id } : { outcome: 'queued', id, storageWarning: true };
   }
 
   try {
@@ -101,8 +141,8 @@ export async function checkInGate(rawOrId: string): Promise<GateCheckInResult> {
       if (isAuthError(error as { code?: string; message?: string; status?: number })) {
         return { outcome: 'forbidden', id };
       }
-      enqueueGateScan(id);
-      return { outcome: 'queued', id };
+      const persisted = enqueueGateScan(id);
+      return persisted ? { outcome: 'queued', id } : { outcome: 'queued', id, storageWarning: true };
     }
     const row = (Array.isArray(data) ? data[0] : data) as
       | {
@@ -135,8 +175,8 @@ export async function checkInGate(rawOrId: string): Promise<GateCheckInResult> {
     };
   } catch (err) {
     console.warn('[gateScanner] Network error during check-in, queueing offline:', err);
-    enqueueGateScan(id);
-    return { outcome: 'queued', id };
+    const persisted = enqueueGateScan(id);
+    return persisted ? { outcome: 'queued', id } : { outcome: 'queued', id, storageWarning: true };
   }
 }
 
@@ -170,18 +210,22 @@ export async function flushGateQueue(): Promise<FlushGateQueueResult> {
   let syncedCount = 0;
   let forbiddenCount = 0;
   let droppedCount = 0;
-  const remaining: GateQueueItem[] = [];
+  const retryItems: GateQueueItem[] = [];
+  const resolvedIds = new Map<string, { outcome: 'synced' | 'dropped'; ts: number }>();
 
   try {
-    for (const item of queue) {
+    for (let i = 0; i < queue.length; i += 1) {
+      const item = queue[i];
       try {
         const { data, error } = await client.rpc('check_in_gate', { p_id: item.id });
         if (error) {
           console.warn('[gateScanner] Failed to flush queued scan:', error.message);
           if (isAuthError(error as { code?: string; message?: string; status?: number })) {
             forbiddenCount += 1;
+            retryItems.push(...queue.slice(i));
+            break;
           }
-          remaining.push(item);
+          retryItems.push(item);
           continue;
         }
         const row = (Array.isArray(data) ? data[0] : data) as
@@ -190,21 +234,41 @@ export async function flushGateQueue(): Promise<FlushGateQueueResult> {
         const outcome = row?.outcome;
         if (outcome === 'checked_in' || outcome === 'already_in') {
           syncedCount += 1;
+          resolvedIds.set(item.id, { outcome: 'synced', ts: item.ts });
         } else if (outcome === 'forbidden') {
           forbiddenCount += 1;
-          remaining.push(item);
+          retryItems.push(...queue.slice(i));
+          break;
         } else {
           droppedCount += 1;
+          resolvedIds.set(item.id, { outcome: 'dropped', ts: item.ts });
         }
       } catch (err) {
         console.warn('[gateScanner] Network error flushing queued scan:', err);
-        remaining.push(item);
+        retryItems.push(item);
       }
     }
-    writeQueue(remaining);
+
+    // Re-read the live queue so scans appended during async RPCs are preserved
+    const latestQueue = readQueue();
+    const seenIds = new Set(retryItems.map((item) => item.id));
+    const mergedRemaining = [...retryItems];
+    for (const liveItem of latestQueue) {
+      if (seenIds.has(liveItem.id)) continue;
+      const resolved = resolvedIds.get(liveItem.id);
+      if (!resolved || (resolved.outcome === 'dropped' && liveItem.ts > resolved.ts)) {
+        seenIds.add(liveItem.id);
+        mergedRemaining.push(liveItem);
+      }
+    }
+    writeQueue(mergedRemaining);
+    return {
+      syncedCount,
+      remaining: mergedRemaining.length,
+      forbiddenCount,
+      droppedCount,
+    };
   } finally {
     flushing = false;
   }
-
-  return { syncedCount, remaining: remaining.length, forbiddenCount, droppedCount };
 }

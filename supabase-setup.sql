@@ -103,6 +103,23 @@ create unique index if not exists registrations_unique_mobile_device_idx
   on public.registrations (device_id)
   where source = 'mobile' and device_id is not null and trim(device_id) <> '';
 
+-- Clear any legacy duplicate (table_number, seat_number) bookings before creating the unique index
+with ranked_seats as (
+  select
+    id,
+    row_number() over (partition by table_number, seat_number order by created_at asc, id asc) as rn
+  from public.registrations
+  where table_number is not null and seat_number is not null
+)
+update public.registrations r
+set table_number = null, seat_number = null
+from ranked_seats rs
+where r.id = rs.id and rs.rn > 1;
+
+create unique index if not exists registrations_unique_table_seat_idx
+  on public.registrations (table_number, seat_number)
+  where table_number is not null and seat_number is not null;
+
 alter table public.registrations enable row level security;
 grant select, insert, update, delete on table public.registrations to authenticated;
 grant select, insert, delete on table public.registrations to anon;
@@ -191,6 +208,103 @@ begin
   return query select v_table, v_seat;
 end;
 $$;
+
+create or replace function public.move_or_swap_guest_seat(
+  p_guest_id uuid,
+  p_target_table integer default null,
+  p_target_seat integer default null,
+  p_allow_swap boolean default false
+)
+returns table (
+  updated_id uuid,
+  table_number integer,
+  seat_number integer
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_moving public.registrations%rowtype;
+  v_occupant public.registrations%rowtype;
+begin
+  if not public.is_admin() then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtext('vonotec_seating'));
+
+  select * into v_moving
+  from public.registrations r
+  where r.id = p_guest_id
+  for update;
+
+  if not found then
+    raise exception 'Guest record not found or already deleted.' using errcode = 'P0002';
+  end if;
+
+  if p_target_table is null and p_target_seat is null then
+    update public.registrations r
+    set table_number = null, seat_number = null
+    where r.id = p_guest_id;
+
+    return query select p_guest_id, null::integer, null::integer;
+    return;
+  end if;
+
+  if p_target_table is null or p_target_table < 1 or p_target_seat is null or p_target_seat < 1 or p_target_seat > 10 then
+    raise exception 'Table must be >= 1 and Seat must be between 1 and 10.' using errcode = '22023';
+  end if;
+
+  if v_moving.table_number = p_target_table and v_moving.seat_number = p_target_seat then
+    return query select v_moving.id, v_moving.table_number, v_moving.seat_number;
+    return;
+  end if;
+
+  select * into v_occupant
+  from public.registrations r
+  where r.id <> p_guest_id
+    and r.table_number = p_target_table
+    and r.seat_number = p_target_seat
+  for update;
+
+  if found then
+    if not p_allow_swap then
+      raise exception 'Table %, Seat % is already occupied by %.', p_target_table, p_target_seat, v_occupant.full_name using errcode = '23505';
+    end if;
+    if v_moving.table_number is null or v_moving.seat_number is null then
+      raise exception '% has no current seat to swap with %.', v_moving.full_name, v_occupant.full_name using errcode = '23505';
+    end if;
+
+    -- Park moving guest briefly at null so the unique seat index stays satisfied during swap
+    update public.registrations r
+    set table_number = null, seat_number = null
+    where r.id = v_moving.id;
+
+    update public.registrations r
+    set table_number = v_moving.table_number, seat_number = v_moving.seat_number
+    where r.id = v_occupant.id;
+
+    update public.registrations r
+    set table_number = p_target_table, seat_number = p_target_seat
+    where r.id = v_moving.id;
+
+    return query
+    select v_moving.id, p_target_table, p_target_seat
+    union all
+    select v_occupant.id, v_moving.table_number, v_moving.seat_number;
+    return;
+  end if;
+
+  update public.registrations r
+  set table_number = p_target_table, seat_number = p_target_seat
+  where r.id = v_moving.id;
+
+  return query select v_moving.id, p_target_table, p_target_seat;
+end;
+$$;
+
+grant execute on function public.move_or_swap_guest_seat(uuid, integer, integer, boolean) to authenticated;
 
 create or replace function public.trg_assign_registration_seat()
 returns trigger
