@@ -471,9 +471,12 @@ $$;
 grant execute on function public.get_guest_pass_status(uuid) to anon, authenticated;
 
 drop function if exists public.recover_guest_pass(text, text);
+drop function if exists public.recover_guest_pass(text, text);
+drop function if exists public.recover_guest_pass(text, text, text);
 create or replace function public.recover_guest_pass(
   p_full_name text,
-  p_contact text
+  p_contact text default null,
+  p_project_name text default null
 )
 returns table (
   id uuid,
@@ -494,11 +497,15 @@ set search_path = public
 as $$
 declare
   v_name text := lower(trim(regexp_replace(coalesce(p_full_name, ''), '\s+', ' ', 'g')));
-  v_contact text := lower(trim(coalesce(p_contact, '')));
+  v_contact text := nullif(lower(trim(coalesce(p_contact, ''))), '');
   v_digits text := regexp_replace(coalesce(p_contact, ''), '\D', '', 'g');
   v_tail text := case when length(v_digits) >= 10 then right(v_digits, 10) else null end;
+  v_project text := nullif(lower(trim(regexp_replace(coalesce(p_project_name, ''), '\s+', ' ', 'g'))), '');
 begin
-  if char_length(v_name) < 2 or char_length(v_contact) < 4 then
+  if char_length(v_name) < 2 then
+    return;
+  end if;
+  if (v_contact is null or char_length(v_contact) < 4) and v_project is null then
     return;
   end if;
 
@@ -515,21 +522,32 @@ begin
     r.door_checked_in_at,
     r.created_at
   from public.registrations r
-  where lower(trim(r.full_name)) = v_name
+  where lower(trim(regexp_replace(r.full_name, '\s+', ' ', 'g'))) = v_name
     and (
-      (r.email is not null and lower(trim(r.email)) = v_contact)
+      (
+        v_contact is not null
+        and char_length(v_contact) >= 4
+        and (
+          (r.email is not null and lower(trim(r.email)) = v_contact)
+          or (
+            v_tail is not null
+            and r.contact_number is not null
+            and length(regexp_replace(r.contact_number, '\D', '', 'g')) >= 10
+            and right(regexp_replace(r.contact_number, '\D', '', 'g'), 10) = v_tail
+          )
+        )
+      )
       or (
-        v_tail is not null
-        and r.contact_number is not null
-        and length(regexp_replace(r.contact_number, '\D', '', 'g')) >= 10
-        and right(regexp_replace(r.contact_number, '\D', '', 'g'), 10) = v_tail
+        (v_contact is null or char_length(v_contact) < 4)
+        and v_project is not null
+        and lower(trim(regexp_replace(coalesce(r.project_name, ''), '\s+', ' ', 'g'))) = v_project
       )
     )
   limit 1;
 end;
 $$;
 
-grant execute on function public.recover_guest_pass(text, text) to anon, authenticated;
+grant execute on function public.recover_guest_pass(text, text, text) to anon, authenticated;
 
 drop function if exists public.check_in_gate(uuid);
 create or replace function public.check_in_gate(p_id uuid)

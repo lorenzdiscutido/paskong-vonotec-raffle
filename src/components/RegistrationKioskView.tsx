@@ -18,12 +18,14 @@ import {
   Tablet,
   Ticket,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { AnimatedWinterBackdrop } from './AnimatedWinterBackdrop';
 import { EventDetailsEditor } from './EventDetailsEditor';
+import { RosterImportModal } from './RosterImportModal';
 import { EVENT_LANDING_CONFIG, EventLandingConfig, PROJECT_GROUPS } from '../data/eventLanding';
 import { downloadTextFile } from '../utils/csv';
 import { formatQrPayload } from '../utils/gateScanner';
@@ -80,6 +82,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
   const [downloadingPass, setDownloadingPass] = useState(false);
   const [eventConfig, setEventConfig] = useState<EventLandingConfig>(EVENT_LANDING_CONFIG);
   const [editingEventDetails, setEditingEventDetails] = useState(false);
+  const [importingRoster, setImportingRoster] = useState(false);
 
   const issuedPass = useMemo(() => {
     if (!issuedPassId) return null;
@@ -782,6 +785,16 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              {supabaseReady && (
+                <button
+                  type="button"
+                  onClick={() => setImportingRoster(true)}
+                  className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-[11px] font-semibold text-amber-200 inline-flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Import Roster</span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={records.length === 0}
@@ -1003,6 +1016,33 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
             });
           }}
           onClose={() => setEditingEventDetails(false)}
+        />
+      )}
+
+      {importingRoster && (
+        <RosterImportModal
+          existingRecords={records}
+          projectGroups={projectGroups}
+          onImported={(result) => {
+            void refreshList();
+            const projNote =
+              result.addedProjects.length > 0
+                ? `, added ${result.addedProjects.length} new project(s)`
+                : '';
+            const dupNote =
+              result.skippedDuplicateCount > 0
+                ? `, skipped ${result.skippedDuplicateCount} duplicate(s)`
+                : '';
+            const errNote = result.errorCount > 0 ? `, ${result.errorCount} failed` : '';
+            setFormFeedback({
+              type: result.errorCount > 0 && result.addedCount === 0 ? 'error' : 'success',
+              text: `Imported ${result.addedCount} pre-loaded attendee(s)${projNote}${dupNote}${errNote}.`,
+            });
+            if (result.errors.length > 0) {
+              setLoadError(result.errors.join(' | '));
+            }
+          }}
+          onClose={() => setImportingRoster(false)}
         />
       )}
     </div>

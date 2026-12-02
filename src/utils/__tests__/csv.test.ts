@@ -3,6 +3,7 @@ import {
   exportWinnersCsv,
   mergeImportedParticipants,
   parseParticipantsCsv,
+  parseRosterCsv,
   parseSessionBackupJson,
 } from '../csv';
 import { Participant, PullResult } from '../../types/raffle';
@@ -149,5 +150,22 @@ describe('csv utilities', () => {
     ];
     const csv = exportWinnersCsv(history);
     expect(csv).toContain("'-Grand,#1,'=CMD|calc,'+Admin,'@Boss");
+  });
+
+  it('parses headered and headerless Name + Project roster CSVs while skipping duplicates', () => {
+    const headered = parseRosterCsv(
+      'Full Name, Project, Email\nJuan Dela Cruz, Project Alpha, juan@vonotec.com\njuan   dela cruz, Project Beta\n, Project Gamma\nMaria Santos, Project Beta'
+    );
+    expect(headered.skippedRows).toBe(2);
+    expect(headered.rows).toEqual([
+      { fullName: 'Juan Dela Cruz', projectName: 'Project Alpha', email: 'juan@vonotec.com' },
+      { fullName: 'Maria Santos', projectName: 'Project Beta' },
+    ]);
+
+    const headerless = parseRosterCsv('Ana Reyes, Project Gamma\nBen Cruz', 'Head Office');
+    expect(headerless.rows).toEqual([
+      { fullName: 'Ana Reyes', projectName: 'Project Gamma' },
+      { fullName: 'Ben Cruz', projectName: 'Head Office' },
+    ]);
   });
 });

@@ -51,6 +51,7 @@ export const RegistrationMobileView: React.FC = () => {
   const [projectName, setProjectName] = useState('');
   const [recoverMode, setRecoverMode] = useState(false);
   const [recoverName, setRecoverName] = useState('');
+  const [recoverProject, setRecoverProject] = useState('');
   const [recoverContact, setRecoverContact] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -218,7 +219,7 @@ export const RegistrationMobileView: React.FC = () => {
     setErrorMsg(null);
     setSubmitting(true);
 
-    const res = await recoverGuestPass(recoverName, recoverContact);
+    const res = await recoverGuestPass(recoverName, recoverContact, recoverProject);
     setSubmitting(false);
 
     if (!res.ok || !res.record) {
@@ -600,8 +601,8 @@ export const RegistrationMobileView: React.FC = () => {
                 <span>Find Your Party Pass</span>
               </h2>
               <p className="text-xs text-slate-300 leading-relaxed">
-                Switched browsers or cleared cache? Enter the exact name and email or mobile number
-                you registered with to restore your QR pass &amp; table assignment.
+                Pre-registered or switched browsers? Enter your exact full name and select your
+                project (or enter your email/mobile) to pull up your QR pass &amp; table assignment.
               </p>
             </div>
 
@@ -626,15 +627,38 @@ export const RegistrationMobileView: React.FC = () => {
 
             <div className="space-y-2">
               <label
+                htmlFor="recover-project"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-300"
+              >
+                Project / Group{' '}
+                <span className="text-slate-400 font-normal">(Required if no email/mobile)</span>
+              </label>
+              <select
+                id="recover-project"
+                value={recoverProject}
+                onChange={(e) => setRecoverProject(e.target.value)}
+                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-base sm:text-sm text-white focus:outline-none focus:border-amber-400"
+              >
+                <option value="">Select your project...</option>
+                {projectGroups.map((proj) => (
+                  <option key={proj} value={proj}>
+                    {proj}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-2">
+              <label
                 htmlFor="recover-contact"
                 className="block text-xs font-bold uppercase tracking-wider text-slate-300"
               >
-                Registered Email or Mobile Number <span className="text-rose-400">*</span>
+                Registered Email or Mobile{' '}
+                <span className="text-slate-400 font-normal">(Optional if project selected)</span>
               </label>
               <input
                 id="recover-contact"
                 type="text"
-                required
                 value={recoverContact}
                 onChange={(e) => setRecoverContact(e.target.value)}
                 placeholder="e.g. juan@email.com or 0917 123 4567"

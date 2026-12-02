@@ -5,6 +5,7 @@ import { EVENT_LANDING_CONFIG, PROJECT_GROUPS } from '../../data/eventLanding';
 import { Participant } from '../../types/raffle';
 import {
   RegistrationRecord,
+  bulkImportRegistrations,
   exportRegistrationsCsv,
   fetchEventLandingConfig,
   fetchProjectGroups,
@@ -456,5 +457,82 @@ describe('registrationService', () => {
     const missingUpdate = await updateGuestSeating('deleted-id', { tableNumber: 2, seatNumber: 1 });
     expect(missingUpdate.ok).toBe(false);
     expect(missingUpdate.error).toContain('not found');
+  });
+
+  it('recovers pre-loaded guest pass by Name + Project and bulk-imports new projects cleanly', async () => {
+    const fakeClient = createClient(
+      'https://example.supabase.co',
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.placeholder'
+    );
+    const preloadedRecord: RegistrationRecord = {
+      id: 'reg-preload-1',
+      full_name: 'Jose Rizal',
+      email: null,
+      contact_number: null,
+      source: 'kiosk',
+      project_name: 'Project Skyline',
+      table_number: 3,
+      seat_number: 1,
+      created_at: '2026-12-02T07:00:00Z',
+    };
+    const rpcSpy = vi.spyOn(fakeClient, 'rpc').mockResolvedValueOnce({
+      data: [preloadedRecord],
+      error: null,
+      count: null,
+      status: 200,
+      statusText: 'OK',
+      success: true,
+    });
+    vi.spyOn(supabaseClientModule, 'getSupabaseClient').mockReturnValue(fakeClient);
+
+    const recovered = await recoverGuestPass('Jose Rizal', '', 'Project Skyline');
+    expect(recovered).toEqual({ ok: true, record: preloadedRecord });
+    expect(rpcSpy).toHaveBeenCalledWith('recover_guest_pass', {
+      p_full_name: 'Jose Rizal',
+      p_contact: null,
+      p_project_name: 'Project Skyline',
+    });
+
+    const upsertMock = vi.fn().mockResolvedValue({ error: null });
+    const insertSingleMock = vi.fn().mockResolvedValue({ data: preloadedRecord, error: null });
+    const insertSelectMock = vi.fn().mockReturnValue({ single: insertSingleMock });
+    const insertMock = vi.fn().mockReturnValue({ select: insertSelectMock });
+    vi.spyOn(fakeClient, 'from').mockImplementation((table: string) => {
+      if (table === 'app_settings') {
+        return { upsert: upsertMock } as unknown as ReturnType<typeof fakeClient.from>;
+      }
+      return { insert: insertMock } as unknown as ReturnType<typeof fakeClient.from>;
+    });
+
+    const bulkRes = await bulkImportRegistrations(
+      [
+        { fullName: 'Existing Guest', projectName: 'Project Alpha' },
+        { fullName: 'Jose Rizal', projectName: 'Project Skyline' },
+      ],
+      {
+        existingRecords: [
+          {
+            id: 'existing-1',
+            full_name: 'Existing Guest',
+            email: null,
+            contact_number: null,
+            source: 'kiosk',
+            project_name: 'Project Alpha',
+            created_at: '2026-12-02T06:00:00Z',
+          },
+        ],
+        existingProjects: ['Project Alpha'],
+        autoAddProjects: true,
+      }
+    );
+
+    expect(bulkRes).toEqual({
+      addedCount: 1,
+      skippedDuplicateCount: 1,
+      errorCount: 0,
+      addedProjects: ['Project Skyline'],
+      errors: [],
+    });
+    expect(upsertMock).toHaveBeenCalledOnce();
   });
 });

@@ -290,7 +290,8 @@ export async function signOutAdmin(): Promise<void> {
 
 export async function recoverGuestPass(
   fullName: string,
-  contact: string
+  contact: string,
+  projectName?: string
 ): Promise<{ ok: boolean; record?: RegistrationRecord; error?: string }> {
   const client = getSupabaseClient();
   if (!client) {
@@ -302,17 +303,19 @@ export async function recoverGuestPass(
 
   const cleanName = fullName.trim().replace(/\s+/g, ' ');
   const cleanContact = contact.trim();
-  if (cleanName.length < 2 || cleanContact.length < 4) {
+  const cleanProject = (projectName ?? '').trim().replace(/\s+/g, ' ');
+  if (cleanName.length < 2 || (cleanContact.length < 4 && cleanProject.length === 0)) {
     return {
       ok: false,
-      error: 'Enter your registered full name and email or mobile number.',
+      error: 'Enter your registered full name and either your project or email/mobile number.',
     };
   }
 
   try {
     const { data, error } = await client.rpc('recover_guest_pass', {
       p_full_name: cleanName,
-      p_contact: cleanContact,
+      p_contact: cleanContact.length >= 4 ? cleanContact : null,
+      p_project_name: cleanContact.length >= 4 ? null : cleanProject,
     });
     if (error) {
       return { ok: false, error: error.message || 'Could not look up your pass right now.' };
@@ -323,7 +326,7 @@ export async function recoverGuestPass(
       return {
         ok: false,
         error:
-          'No matching pass found. Check that your full name and email/mobile match what you registered with.',
+          'No matching pass found. Check that your full name and project (or email/mobile) match what is on file.',
       };
     }
     return { ok: true, record: found };
@@ -331,6 +334,99 @@ export async function recoverGuestPass(
     console.warn('[registration] Network error recovering guest pass:', err);
     return { ok: false, error: 'Network error while looking up your pass. Please try again.' };
   }
+}
+
+export interface BulkImportGuestInput {
+  fullName: string;
+  projectName: string;
+  email?: string;
+  contactNumber?: string;
+}
+
+export interface BulkImportRegistrationsResult {
+  addedCount: number;
+  skippedDuplicateCount: number;
+  errorCount: number;
+  addedProjects: string[];
+  errors: string[];
+}
+
+export async function bulkImportRegistrations(
+  rows: BulkImportGuestInput[],
+  options?: {
+    existingRecords?: RegistrationRecord[];
+    existingProjects?: string[];
+    autoAddProjects?: boolean;
+    onProgress?: (done: number, total: number) => void;
+  }
+): Promise<BulkImportRegistrationsResult> {
+  if (rows.length === 0) {
+    return { addedCount: 0, skippedDuplicateCount: 0, errorCount: 0, addedProjects: [], errors: [] };
+  }
+
+  const baseRecords = options?.existingRecords ?? (await fetchRegistrations()).records;
+  const knownNames = new Set(baseRecords.map((r) => normalizeNameKey(r.full_name)));
+
+  const baseProjects = options?.existingProjects ?? (await fetchProjectGroups()).projects;
+  const knownProjectKeys = new Set(baseProjects.map((p) => p.trim().toLowerCase()));
+  const addedProjects: string[] = [];
+
+  for (const row of rows) {
+    const proj = row.projectName.trim().replace(/\s+/g, ' ');
+    if (proj && !knownProjectKeys.has(proj.toLowerCase())) {
+      knownProjectKeys.add(proj.toLowerCase());
+      addedProjects.push(proj);
+    }
+  }
+
+  if (options?.autoAddProjects !== false && addedProjects.length > 0) {
+    await saveProjectGroups([...baseProjects, ...addedProjects]);
+  }
+
+  let addedCount = 0;
+  let skippedDuplicateCount = 0;
+  let errorCount = 0;
+  const errors: string[] = [];
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const key = normalizeNameKey(row.fullName);
+    if (knownNames.has(key)) {
+      skippedDuplicateCount += 1;
+      options?.onProgress?.(i + 1, rows.length);
+      continue;
+    }
+
+    const res = await registerAttendee({
+      fullName: row.fullName,
+      projectName: row.projectName,
+      email: row.email,
+      contactNumber: row.contactNumber,
+      source: 'kiosk',
+    });
+
+    if (res.ok && res.record) {
+      addedCount += 1;
+      knownNames.add(key);
+    } else if (res.isDuplicate) {
+      skippedDuplicateCount += 1;
+      knownNames.add(key);
+    } else {
+      errorCount += 1;
+      if (errors.length < 5) {
+        errors.push(`${row.fullName}: ${res.error ?? 'Failed to import'}`);
+      }
+    }
+    options?.onProgress?.(i + 1, rows.length);
+  }
+
+  return {
+    addedCount,
+    skippedDuplicateCount,
+    errorCount,
+    addedProjects,
+    errors,
+  };
 }
 
 export async function verifyGuestPassExists(id: string): Promise<boolean> {

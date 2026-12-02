@@ -292,6 +292,100 @@ export function parseSessionBackupJson(
   return { ok: true, data: { participants, history, settings } };
 }
 
+export interface RosterImportRow {
+  fullName: string;
+  projectName: string;
+  email?: string;
+  contactNumber?: string;
+}
+
+export interface RosterCsvImportResult {
+  rows: RosterImportRow[];
+  skippedRows: number;
+}
+
+const ROSTER_PROJECT_KEYS = ['project', 'project_name', 'group', 'team', 'department', 'dept', 'division', 'unit'];
+const ROSTER_EMAIL_KEYS = ['email', 'e_mail', 'email_address'];
+const ROSTER_PHONE_KEYS = ['mobile', 'phone', 'contact', 'contact_number', 'cellphone', 'tel'];
+
+export function parseRosterCsv(
+  text: string,
+  defaultProject = 'Other / Walk-in'
+): RosterCsvImportResult {
+  const trimmed = text.trim();
+  if (!trimmed) return { rows: [], skippedRows: 0 };
+
+  const parsed = Papa.parse<string[]>(trimmed, {
+    skipEmptyLines: 'greedy',
+  });
+
+  const rawRows = parsed.data.filter((r) => r.some((cell) => cell.trim() !== ''));
+  if (rawRows.length === 0) return { rows: [], skippedRows: 0 };
+
+  const firstRowNorm = rawRows[0].map(normalizeHeader);
+  const nameAliasSet = new Set(NAME_KEYS);
+  const projectAliasSet = new Set(ROSTER_PROJECT_KEYS);
+  const emailAliasSet = new Set(ROSTER_EMAIL_KEYS);
+  const phoneAliasSet = new Set(ROSTER_PHONE_KEYS);
+
+  const looksLikeHeader = firstRowNorm.some(
+    (h) =>
+      nameAliasSet.has(h) ||
+      projectAliasSet.has(h) ||
+      emailAliasSet.has(h) ||
+      phoneAliasSet.has(h)
+  );
+
+  let nameIdx = 0;
+  let projectIdx = 1;
+  let emailIdx = -1;
+  let phoneIdx = -1;
+  let startRow = 0;
+
+  if (looksLikeHeader) {
+    startRow = 1;
+    nameIdx = firstRowNorm.findIndex((h) => nameAliasSet.has(h));
+    if (nameIdx === -1) nameIdx = 0;
+    projectIdx = firstRowNorm.findIndex((h) => projectAliasSet.has(h));
+    emailIdx = firstRowNorm.findIndex((h) => emailAliasSet.has(h));
+    phoneIdx = firstRowNorm.findIndex((h) => phoneAliasSet.has(h));
+  }
+
+  const rows: RosterImportRow[] = [];
+  const seenNames = new Set<string>();
+  let skippedRows = 0;
+  const fallbackProj = defaultProject.trim() || 'Other / Walk-in';
+
+  for (let i = startRow; i < rawRows.length; i++) {
+    const cells = rawRows[i];
+    const cleanName = (cells[nameIdx] ?? '').trim().replace(/\s+/g, ' ');
+    if (cleanName.length < 2) {
+      skippedRows++;
+      continue;
+    }
+    const nameKey = cleanName.toLowerCase();
+    if (seenNames.has(nameKey)) {
+      skippedRows++;
+      continue;
+    }
+    seenNames.add(nameKey);
+
+    const rawProject = projectIdx >= 0 ? (cells[projectIdx] ?? '').trim().replace(/\s+/g, ' ') : '';
+    const projectName = rawProject || fallbackProj;
+    const email = emailIdx >= 0 ? (cells[emailIdx] ?? '').trim() || undefined : undefined;
+    const contactNumber = phoneIdx >= 0 ? (cells[phoneIdx] ?? '').trim() || undefined : undefined;
+
+    rows.push({
+      fullName: cleanName,
+      projectName,
+      ...(email ? { email } : {}),
+      ...(contactNumber ? { contactNumber } : {}),
+    });
+  }
+
+  return { rows, skippedRows };
+}
+
 export function downloadTextFile(filename: string, content: string, mime = 'text/csv;charset=utf-8;') {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
