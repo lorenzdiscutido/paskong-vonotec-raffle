@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import QRCode from 'qrcode';
 import { EVENT_LANDING_CONFIG } from '../../data/eventLanding';
 import { RegistrationRecord } from '../registrationService';
-import { prewarmPartyPassPng, printPartyPass, sharePartyPassPng } from '../passImage';
+import {
+  prewarmPartyPassPng,
+  printPartyPass,
+  sharePartyPassPng,
+  shouldUseNativeShare,
+} from '../passImage';
 
 const samplePass: RegistrationRecord = {
   id: '123e4567-e89b-12d3-a456-426614174099',
@@ -146,5 +151,48 @@ describe('passImage', () => {
     expect(outcome).toBe('downloaded');
     expect(createElementSpy.mock.calls.filter(([t]) => t === 'canvas').length).toBe(1);
     expect(linkEl.click).toHaveBeenCalledOnce();
+  });
+
+  it('downloads directly on desktop even when navigator.share exists, and uses Web Share on mobile', async () => {
+    const { linkEl } = installDomCanvasMocks();
+    vi.spyOn(QRCode, 'toDataURL').mockImplementation(() =>
+      Promise.resolve('data:image/png;base64,qr')
+    );
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:pass'), revokeObjectURL: vi.fn() });
+    vi.stubGlobal('window', {
+      setTimeout: vi.fn(),
+      matchMedia: vi.fn(() => ({ matches: false })),
+    });
+
+    const shareSpy = vi.fn().mockResolvedValue(undefined);
+    const canShareSpy = vi.fn(() => true);
+
+    // Desktop Windows Chrome/Edge: navigator.share exists, userAgentData.mobile is false
+    vi.stubGlobal('navigator', {
+      share: shareSpy,
+      canShare: canShareSpy,
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0.0.0',
+      userAgentData: { mobile: false },
+    });
+    expect(shouldUseNativeShare()).toBe(false);
+
+    const desktopPass = { ...samplePass, id: '123e4567-e89b-12d3-a456-426614174077' };
+    const desktopOutcome = await sharePartyPassPng(desktopPass, EVENT_LANDING_CONFIG);
+    expect(desktopOutcome).toBe('downloaded');
+    expect(shareSpy).not.toHaveBeenCalled();
+    expect(linkEl.click).toHaveBeenCalledOnce();
+
+    // Mobile iOS Safari: navigator.share exists + mobile UA
+    vi.stubGlobal('navigator', {
+      share: shareSpy,
+      canShare: canShareSpy,
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+    });
+    expect(shouldUseNativeShare()).toBe(true);
+
+    const mobilePass = { ...samplePass, id: '123e4567-e89b-12d3-a456-426614174066' };
+    const mobileOutcome = await sharePartyPassPng(mobilePass, EVENT_LANDING_CONFIG);
+    expect(mobileOutcome).toBe('shared');
+    expect(shareSpy).toHaveBeenCalledOnce();
   });
 });

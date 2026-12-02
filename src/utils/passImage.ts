@@ -351,17 +351,36 @@ export async function downloadPartyPassPng(
   triggerBlobOrCanvasDownload(blob, canvas, filename);
 }
 
+export function shouldUseNativeShare(): boolean {
+  if (
+    typeof navigator === 'undefined' ||
+    typeof navigator.share !== 'function' ||
+    typeof navigator.canShare !== 'function'
+  ) {
+    return false;
+  }
+  const uaData = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData;
+  if (uaData && typeof uaData.mobile === 'boolean') {
+    return uaData.mobile;
+  }
+  const ua = navigator.userAgent || '';
+  const isMobileUa =
+    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1);
+  if (isMobileUa) return true;
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(pointer: coarse)').matches;
+  }
+  return false;
+}
+
 async function tryNativeShareBlob(
   blob: Blob,
   pass: RegistrationRecord,
   eventConfig: EventLandingConfig,
   filename: string
 ): Promise<'shared' | 'fallback'> {
-  if (
-    typeof navigator === 'undefined' ||
-    typeof navigator.share !== 'function' ||
-    typeof navigator.canShare !== 'function'
-  ) {
+  if (!shouldUseNativeShare()) {
     return 'fallback';
   }
   const file = new File([blob], filename, { type: 'image/png' });

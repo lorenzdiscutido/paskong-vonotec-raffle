@@ -29,7 +29,13 @@ import {
   subscribeToAppSettings,
 } from '../utils/registrationService';
 import { formatQrPayload } from '../utils/gateScanner';
-import { prewarmPartyPassPng, printPartyPass, sharePartyPassPng } from '../utils/passImage';
+import {
+  downloadPartyPassPng,
+  prewarmPartyPassPng,
+  printPartyPass,
+  sharePartyPassPng,
+  shouldUseNativeShare,
+} from '../utils/passImage';
 import { STORAGE_KEYS, loadFromStorage, saveToStorage } from '../utils/storage';
 
 const GUEST_PASS_KEY = `${STORAGE_KEYS.settings}_guest_pass_v1`;
@@ -359,32 +365,47 @@ export const RegistrationMobileView: React.FC = () => {
             )}
 
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={downloadingPng}
-                onClick={async () => {
-                  setErrorMsg(null);
-                  setDownloadingPng(true);
-                  try {
-                    await sharePartyPassPng(savedPass, eventConfig);
-                  } catch (err) {
-                    console.warn('[pass] Failed to save/share PNG pass:', err);
-                    setErrorMsg(
-                      'Could not auto-save the PNG on this browser. Take a screenshot of your QR pass above.'
-                    );
-                  } finally {
-                    setDownloadingPng(false);
-                  }
-                }}
-                className="vonotec-festive-btn flex-1 min-w-[180px] py-3 px-4 rounded-xl font-display font-bold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                {typeof navigator !== 'undefined' && typeof navigator.share === 'function' ? (
-                  <Share2 className="w-4 h-4" />
-                ) : (
-                  <Download className="w-4 h-4" />
-                )}
-                <span>{downloadingPng ? 'Preparing Pass...' : 'Save / Share Pass'}</span>
-              </button>
+              {(() => {
+                const useNativeShare = shouldUseNativeShare();
+                return (
+                  <button
+                    type="button"
+                    disabled={downloadingPng}
+                    onClick={async () => {
+                      setErrorMsg(null);
+                      setDownloadingPng(true);
+                      try {
+                        if (useNativeShare) {
+                          await sharePartyPassPng(savedPass, eventConfig);
+                        } else {
+                          await downloadPartyPassPng(savedPass, eventConfig);
+                        }
+                      } catch (err) {
+                        console.warn('[pass] Failed to save/share PNG pass:', err);
+                        setErrorMsg(
+                          'Could not auto-save the PNG on this browser. Take a screenshot of your QR pass above.'
+                        );
+                      } finally {
+                        setDownloadingPng(false);
+                      }
+                    }}
+                    className="vonotec-festive-btn flex-1 min-w-[180px] py-3 px-4 rounded-xl font-display font-bold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {useNativeShare ? (
+                      <Share2 className="w-4 h-4" />
+                    ) : (
+                      <Download className="w-4 h-4" />
+                    )}
+                    <span>
+                      {downloadingPng
+                        ? 'Preparing Pass...'
+                        : useNativeShare
+                          ? 'Save / Share Pass'
+                          : 'Download Pass'}
+                    </span>
+                  </button>
+                );
+              })()}
               <button
                 type="button"
                 disabled={downloadingPng}
