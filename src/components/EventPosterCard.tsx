@@ -1,12 +1,16 @@
 import React from 'react';
-import { EVENT_LANDING_CONFIG } from '../data/eventLanding';
+import { EVENT_LANDING_CONFIG, EventLandingConfig } from '../data/eventLanding';
 
 interface EventPosterCardProps {
   className?: string;
+  config?: EventLandingConfig;
 }
 
-export const EventPosterCard: React.FC<EventPosterCardProps> = ({ className = '' }) => {
-  const cfg = EVENT_LANDING_CONFIG;
+export const EventPosterCard: React.FC<EventPosterCardProps> = ({
+  className = '',
+  config,
+}) => {
+  const cfg = config ?? EVENT_LANDING_CONFIG;
 
   return (
     <div

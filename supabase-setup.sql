@@ -30,11 +30,15 @@ create table if not exists public.app_settings (
   key text primary key,
   registration_open boolean not null default true,
   project_groups jsonb,
+  event_config jsonb,
   updated_at timestamptz not null default now()
 );
 
 alter table public.app_settings
   add column if not exists project_groups jsonb;
+
+alter table public.app_settings
+  add column if not exists event_config jsonb;
 
 insert into public.app_settings (key, registration_open)
 values ('event', true)

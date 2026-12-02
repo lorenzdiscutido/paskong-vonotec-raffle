@@ -1,4 +1,9 @@
-import { PROJECT_GROUPS } from '../data/eventLanding';
+import {
+  EVENT_LANDING_CONFIG,
+  EventLandingConfig,
+  PROJECT_GROUPS,
+  SponsorItem,
+} from '../data/eventLanding';
 import { Participant } from '../types/raffle';
 import { getSupabaseClient } from './supabaseClient';
 
@@ -639,6 +644,150 @@ export function subscribeToProjectGroups(onChange: (projects: string[]) => void)
         const nextRow = payload.new as { project_groups?: unknown } | null;
         if (nextRow && 'project_groups' in nextRow) {
           onChange(normalizeProjectGroups(nextRow.project_groups));
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    void client.removeChannel(channel);
+  };
+}
+
+function pickString(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
+function normalizeSponsors(raw: unknown): SponsorItem[] {
+  if (!Array.isArray(raw)) {
+    return EVENT_LANDING_CONFIG.sponsors.map((s) => ({ ...s }));
+  }
+
+  const cleaned: SponsorItem[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+    if (!name) continue;
+    const monogramRaw = typeof obj.monogram === 'string' ? obj.monogram.trim() : '';
+    const monogram =
+      monogramRaw.length > 0
+        ? monogramRaw.slice(0, 4).toUpperCase()
+        : name.slice(0, 2).toUpperCase();
+    const logoUrl =
+      typeof obj.logoUrl === 'string' && obj.logoUrl.trim().length > 0
+        ? obj.logoUrl.trim()
+        : undefined;
+    cleaned.push({
+      id: pickString(obj.id, `sponsor-${i + 1}`),
+      name,
+      ...(logoUrl ? { logoUrl } : {}),
+      monogram,
+      accentBg: pickString(obj.accentBg, 'bg-[#18355e]'),
+      accentText: pickString(obj.accentText, 'text-amber-300'),
+    });
+  }
+  return cleaned;
+}
+
+export function normalizeEventLandingConfig(raw: unknown): EventLandingConfig {
+  const base = EVENT_LANDING_CONFIG;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...base, sponsors: base.sponsors.map((s) => ({ ...s })) };
+  }
+  const obj = raw as Record<string, unknown>;
+
+  return {
+    logoUrl: pickString(obj.logoUrl, base.logoUrl),
+    brandHeaderTitle: pickString(obj.brandHeaderTitle, base.brandHeaderTitle),
+    brandHeaderYear: pickString(obj.brandHeaderYear, base.brandHeaderYear),
+    brandHeaderSubtitle: pickString(obj.brandHeaderSubtitle, base.brandHeaderSubtitle),
+    tagline: pickString(obj.tagline, base.tagline),
+    eventTitlePrimary: pickString(obj.eventTitlePrimary, base.eventTitlePrimary),
+    eventTitleAccent: pickString(obj.eventTitleAccent, base.eventTitleAccent),
+    shortDescription: pickString(obj.shortDescription, base.shortDescription),
+    dateLabel: pickString(obj.dateLabel, base.dateLabel),
+    dayOfWeek: pickString(obj.dayOfWeek, base.dayOfWeek),
+    startTime: pickString(obj.startTime, base.startTime),
+    venue: pickString(obj.venue, base.venue),
+    dressCode: pickString(obj.dressCode, base.dressCode),
+    signInButtonLabel: pickString(obj.signInButtonLabel, base.signInButtonLabel),
+    signInInstruction: pickString(obj.signInInstruction, base.signInInstruction),
+    posterImageUrl: pickString(obj.posterImageUrl, base.posterImageUrl),
+    sponsors: normalizeSponsors(obj.sponsors),
+    footerPartnershipNote: pickString(obj.footerPartnershipNote, base.footerPartnershipNote),
+  };
+}
+
+export async function fetchEventLandingConfig(): Promise<{
+  config: EventLandingConfig;
+  error?: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { config: normalizeEventLandingConfig(null) };
+  }
+
+  try {
+    const { data, error } = await client
+      .from('app_settings')
+      .select('event_config')
+      .eq('key', 'event')
+      .maybeSingle();
+
+    if (error) {
+      return { config: normalizeEventLandingConfig(null), error: error.message };
+    }
+    const row = data as { event_config?: unknown } | null;
+    return { config: normalizeEventLandingConfig(row?.event_config) };
+  } catch (err) {
+    console.warn('[registration] Failed to fetch event config:', err);
+    return { config: normalizeEventLandingConfig(null) };
+  }
+}
+
+export async function saveEventLandingConfig(
+  config: EventLandingConfig
+): Promise<{ ok: boolean; config: EventLandingConfig; error?: string }> {
+  const cleaned = normalizeEventLandingConfig(config);
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, config: cleaned, error: 'Supabase is not configured yet.' };
+  }
+
+  const { error } = await client.from('app_settings').upsert(
+    {
+      key: 'event',
+      event_config: cleaned,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'key' }
+  );
+
+  if (error) {
+    return { ok: false, config: cleaned, error: error.message };
+  }
+  return { ok: true, config: cleaned };
+}
+
+export function subscribeToEventLandingConfig(
+  onChange: (config: EventLandingConfig) => void
+): () => void {
+  const client = getSupabaseClient();
+  if (!client) return () => {};
+
+  const channel = client
+    .channel(`app_settings_event_config_${++realtimeChannelSeq}`)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'app_settings', filter: 'key=eq.event' },
+      (payload) => {
+        const nextRow = payload.new as { event_config?: unknown } | null;
+        if (nextRow && 'event_config' in nextRow) {
+          onChange(normalizeEventLandingConfig(nextRow.event_config));
         }
       }
     )

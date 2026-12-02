@@ -1,4 +1,5 @@
 import QRCode from 'qrcode';
+import { EVENT_LANDING_CONFIG, EventLandingConfig } from '../data/eventLanding';
 import { formatQrPayload } from './gateScanner';
 import { RegistrationRecord } from './registrationService';
 
@@ -43,7 +44,10 @@ function drawRoundedRect(
 /**
  * Renders the guest's Official Christmas Party Pass with QR code onto an offscreen canvas.
  */
-async function renderPartyPassCanvas(pass: RegistrationRecord): Promise<HTMLCanvasElement | null> {
+async function renderPartyPassCanvas(
+  pass: RegistrationRecord,
+  eventConfig: EventLandingConfig = EVENT_LANDING_CONFIG
+): Promise<HTMLCanvasElement | null> {
   const scale = 2;
   const W = 540;
   const H = 840;
@@ -122,11 +126,16 @@ async function renderPartyPassCanvas(pass: RegistrationRecord): Promise<HTMLCanv
 
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 30px Georgia, serif';
-  ctx.fillText('PASKONG VONOTEC 2026', W / 2, pillY + 114);
+  ctx.fillText(
+    `${eventConfig.eventTitlePrimary} ${eventConfig.eventTitleAccent}`.trim(),
+    W / 2,
+    pillY + 114,
+    cardW - 48
+  );
 
   ctx.fillStyle = '#94a3b8';
   ctx.font = '13px sans-serif';
-  ctx.fillText('Standing Tall Together: A Christmas of Gratitude', W / 2, pillY + 140);
+  ctx.fillText(eventConfig.tagline, W / 2, pillY + 140, cardW - 48);
 
   // Guest Name, Contact & Seating Assignment
   const infoY = pillY + 178;
@@ -219,8 +228,11 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
   return new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
 }
 
-export async function downloadPartyPassPng(pass: RegistrationRecord): Promise<void> {
-  const canvas = await renderPartyPassCanvas(pass);
+export async function downloadPartyPassPng(
+  pass: RegistrationRecord,
+  eventConfig: EventLandingConfig = EVENT_LANDING_CONFIG
+): Promise<void> {
+  const canvas = await renderPartyPassCanvas(pass, eventConfig);
   if (!canvas) return;
 
   const link = document.createElement('a');
@@ -244,9 +256,10 @@ export async function downloadPartyPassPng(pass: RegistrationRecord): Promise<vo
 }
 
 export async function sharePartyPassPng(
-  pass: RegistrationRecord
+  pass: RegistrationRecord,
+  eventConfig: EventLandingConfig = EVENT_LANDING_CONFIG
 ): Promise<'shared' | 'downloaded'> {
-  const canvas = await renderPartyPassCanvas(pass);
+  const canvas = await renderPartyPassCanvas(pass, eventConfig);
   if (!canvas) return 'downloaded';
 
   const filename = makePassFilename(pass);
@@ -262,7 +275,7 @@ export async function sharePartyPassPng(
     if (navigator.canShare({ files: [file] })) {
       try {
         await navigator.share({
-          title: 'Paskong Vonotec 2026 Pass',
+          title: `${eventConfig.eventTitlePrimary} ${eventConfig.eventTitleAccent} Pass`.trim(),
           text: `${pass.full_name} — Official Christmas Party Pass`,
           files: [file],
         });
@@ -276,12 +289,15 @@ export async function sharePartyPassPng(
     }
   }
 
-  await downloadPartyPassPng(pass);
+  await downloadPartyPassPng(pass, eventConfig);
   return 'downloaded';
 }
 
-export async function printPartyPass(pass: RegistrationRecord): Promise<void> {
-  const canvas = await renderPartyPassCanvas(pass);
+export async function printPartyPass(
+  pass: RegistrationRecord,
+  eventConfig: EventLandingConfig = EVENT_LANDING_CONFIG
+): Promise<void> {
+  const canvas = await renderPartyPassCanvas(pass, eventConfig);
   if (!canvas) return;
   const dataUrl = canvas.toDataURL('image/png');
 

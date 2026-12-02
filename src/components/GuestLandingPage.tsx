@@ -9,7 +9,7 @@ import {
   Shirt,
   UserPlus,
 } from 'lucide-react';
-import { EVENT_LANDING_CONFIG } from '../data/eventLanding';
+import { EVENT_LANDING_CONFIG, EventLandingConfig } from '../data/eventLanding';
 import { AnimatedWinterBackdrop } from './AnimatedWinterBackdrop';
 import { EventPosterCard } from './EventPosterCard';
 
@@ -17,6 +17,7 @@ interface GuestLandingPageProps {
   hasSavedPass: boolean;
   savedPassName?: string;
   registrationOpen?: boolean;
+  eventConfig?: EventLandingConfig;
   onProceedToForm: () => void;
 }
 
@@ -24,9 +25,10 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
   hasSavedPass,
   savedPassName,
   registrationOpen = true,
+  eventConfig,
   onProceedToForm,
 }) => {
-  const cfg = EVENT_LANDING_CONFIG;
+  const cfg = eventConfig ?? EVENT_LANDING_CONFIG;
   const isClosedForNewGuests = !registrationOpen && !hasSavedPass;
 
   const detailCards = [
@@ -167,7 +169,7 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
 
         {/* Right Column: Event Poster Card */}
         <div className="lg:col-span-5 flex justify-center lg:justify-end">
-          <EventPosterCard />
+          <EventPosterCard config={cfg} />
         </div>
       </main>
 

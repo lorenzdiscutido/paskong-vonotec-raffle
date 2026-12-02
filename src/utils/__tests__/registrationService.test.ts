@@ -1,21 +1,24 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createClient } from '@supabase/supabase-js';
 import * as supabaseClientModule from '../supabaseClient';
-import { PROJECT_GROUPS } from '../../data/eventLanding';
+import { EVENT_LANDING_CONFIG, PROJECT_GROUPS } from '../../data/eventLanding';
 import { Participant } from '../../types/raffle';
 import {
   RegistrationRecord,
   exportRegistrationsCsv,
+  fetchEventLandingConfig,
   fetchProjectGroups,
   findSuspiciousDuplicateIds,
   isValidEmail,
   isValidMobileNumber,
   mergeRegistrationsIntoParticipants,
   normalizeEmail,
+  normalizeEventLandingConfig,
   normalizeNameKey,
   normalizePhoneDigits,
   normalizeProjectGroups,
   recoverGuestPass,
+  saveEventLandingConfig,
   saveProjectGroups,
 } from '../registrationService';
 
@@ -363,5 +366,35 @@ describe('registrationService', () => {
     const offlineSave = await saveProjectGroups(['  Team A  ', 'team a', 'Team B']);
     expect(offlineSave.ok).toBe(false);
     expect(offlineSave.projects).toEqual(['Team A', 'Team B']);
+  });
+
+  it('normalizes event landing config including sponsors and falls back cleanly', async () => {
+    expect(normalizeEventLandingConfig(null)).toEqual(EVENT_LANDING_CONFIG);
+
+    const custom = normalizeEventLandingConfig({
+      venue: '  Shangri-La BGC  ',
+      dateLabel: '',
+      sponsors: [
+        { name: '  Acme Corp ', monogram: '', accentBg: 'bg-emerald-600', accentText: 'text-white' },
+        { name: '   ', monogram: 'XX' },
+      ],
+    });
+    expect(custom.venue).toBe('Shangri-La BGC');
+    expect(custom.dateLabel).toBe(EVENT_LANDING_CONFIG.dateLabel);
+    expect(custom.sponsors).toHaveLength(1);
+    expect(custom.sponsors[0]).toMatchObject({
+      name: 'Acme Corp',
+      monogram: 'AC',
+      accentBg: 'bg-emerald-600',
+      accentText: 'text-white',
+    });
+
+    vi.spyOn(supabaseClientModule, 'getSupabaseClient').mockReturnValue(null);
+    const fallback = await fetchEventLandingConfig();
+    expect(fallback.config).toEqual(EVENT_LANDING_CONFIG);
+
+    const offlineSave = await saveEventLandingConfig(custom);
+    expect(offlineSave.ok).toBe(false);
+    expect(offlineSave.config.venue).toBe('Shangri-La BGC');
   });
 });

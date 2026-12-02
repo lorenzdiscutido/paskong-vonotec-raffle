@@ -18,15 +18,17 @@ import {
 import { AnimatedWinterBackdrop } from './AnimatedWinterBackdrop';
 import { EventPosterCard } from './EventPosterCard';
 import { GuestLandingPage } from './GuestLandingPage';
-import { PROJECT_GROUPS } from '../data/eventLanding';
+import { EVENT_LANDING_CONFIG, EventLandingConfig, PROJECT_GROUPS } from '../data/eventLanding';
 import { isSupabaseConfigured } from '../utils/supabaseClient';
 import {
   RegistrationRecord,
+  fetchEventLandingConfig,
   fetchProjectGroups,
   fetchRegistrationOpen,
   getGuestPassStatus,
   recoverGuestPass,
   registerAttendee,
+  subscribeToEventLandingConfig,
   subscribeToProjectGroups,
   subscribeToRegistrationStatus,
 } from '../utils/registrationService';
@@ -52,6 +54,7 @@ export const RegistrationMobileView: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [registrationOpen, setRegistrationOpen] = useState(true);
   const [projectGroups, setProjectGroups] = useState<string[]>(() => [...PROJECT_GROUPS]);
+  const [eventConfig, setEventConfig] = useState<EventLandingConfig>(EVENT_LANDING_CONFIG);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [downloadingPng, setDownloadingPng] = useState(false);
   const doorCheckedInRef = useRef(Boolean(savedPass?.door_checked_in_at));
@@ -93,16 +96,23 @@ export const RegistrationMobileView: React.FC = () => {
     void fetchProjectGroups().then(({ projects }) => {
       if (!cancelled) setProjectGroups(projects);
     });
+    void fetchEventLandingConfig().then(({ config }) => {
+      if (!cancelled) setEventConfig(config);
+    });
     const unsubStatus = subscribeToRegistrationStatus((open) => {
       setRegistrationOpen(open);
     });
     const unsubProjects = subscribeToProjectGroups((projects) => {
       setProjectGroups(projects);
     });
+    const unsubEventConfig = subscribeToEventLandingConfig((config) => {
+      setEventConfig(config);
+    });
     return () => {
       cancelled = true;
       unsubStatus();
       unsubProjects();
+      unsubEventConfig();
     };
   }, [supabaseReady]);
 
@@ -226,6 +236,7 @@ export const RegistrationMobileView: React.FC = () => {
         hasSavedPass={Boolean(savedPass)}
         savedPassName={savedPass?.full_name}
         registrationOpen={registrationOpen}
+        eventConfig={eventConfig}
         onProceedToForm={() => setShowForm(true)}
       />
     );
@@ -250,7 +261,7 @@ export const RegistrationMobileView: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
           {/* Left Side: Event Poster */}
           <div className="lg:col-span-5 flex justify-center">
-            <EventPosterCard />
+            <EventPosterCard config={eventConfig} />
           </div>
 
           {/* Right Side: Header + Registration Form / Party Pass */}
@@ -260,20 +271,20 @@ export const RegistrationMobileView: React.FC = () => {
           <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-slate-900/85 border border-amber-300/35 shadow-lg backdrop-blur-md">
             <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-white/95 shadow-sm">
               <img
-                src="/vonotec-logo.png"
+                src={eventConfig.logoUrl}
                 alt="Vonotec"
                 className="h-4 w-auto object-contain"
               />
             </span>
             <span className="text-xs font-bold tracking-wider text-amber-200 uppercase">
-              Paskong Vonotec 2026
+              {eventConfig.eventTitlePrimary} {eventConfig.eventTitleAccent}
             </span>
           </div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-wide">
             Christmas Party Check-In
           </h1>
           <p className="text-xs text-slate-300 tracking-wide">
-            Standing Tall Together: A Christmas of Gratitude
+            {eventConfig.tagline}
           </p>
         </div>
 
@@ -352,7 +363,7 @@ export const RegistrationMobileView: React.FC = () => {
                   setErrorMsg(null);
                   setDownloadingPng(true);
                   try {
-                    await sharePartyPassPng(savedPass);
+                    await sharePartyPassPng(savedPass, eventConfig);
                   } catch (err) {
                     console.warn('[pass] Failed to save/share PNG pass:', err);
                     setErrorMsg(
@@ -377,7 +388,7 @@ export const RegistrationMobileView: React.FC = () => {
                 onClick={async () => {
                   setErrorMsg(null);
                   try {
-                    await printPartyPass(savedPass);
+                    await printPartyPass(savedPass, eventConfig);
                   } catch (err) {
                     setErrorMsg(
                       err instanceof Error ? err.message : 'Could not open print preview.'

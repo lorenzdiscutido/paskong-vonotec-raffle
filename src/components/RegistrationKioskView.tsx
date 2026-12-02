@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import {
   AlertCircle,
   AlertTriangle,
+  Calendar,
   Check,
   CheckCircle2,
   Download,
@@ -22,7 +23,8 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatedWinterBackdrop } from './AnimatedWinterBackdrop';
-import { PROJECT_GROUPS } from '../data/eventLanding';
+import { EventDetailsEditor } from './EventDetailsEditor';
+import { EVENT_LANDING_CONFIG, EventLandingConfig, PROJECT_GROUPS } from '../data/eventLanding';
 import { downloadTextFile } from '../utils/csv';
 import { formatQrPayload } from '../utils/gateScanner';
 import { downloadPartyPassPng, printPartyPass } from '../utils/passImage';
@@ -32,6 +34,7 @@ import {
   RegistrationRecord,
   deleteRegistration,
   exportRegistrationsCsv,
+  fetchEventLandingConfig,
   fetchProjectGroups,
   fetchRegistrationOpen,
   fetchRegistrations,
@@ -40,6 +43,7 @@ import {
   saveProjectGroups,
   setRegistrationOpen as updateRegistrationOpen,
   signOutAdmin,
+  subscribeToEventLandingConfig,
   subscribeToProjectGroups,
   subscribeToRegistrationStatus,
   subscribeToRegistrations,
@@ -78,6 +82,8 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
   const [issuedPassFallback, setIssuedPassFallback] = useState<RegistrationRecord | null>(null);
   const [issuedQrDataUrl, setIssuedQrDataUrl] = useState<string | null>(null);
   const [downloadingPass, setDownloadingPass] = useState(false);
+  const [eventConfig, setEventConfig] = useState<EventLandingConfig>(EVENT_LANDING_CONFIG);
+  const [editingEventDetails, setEditingEventDetails] = useState(false);
 
   const issuedPass = useMemo(() => {
     if (!issuedPassId) return null;
@@ -142,6 +148,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
     void refreshList();
     void fetchRegistrationOpen().then(({ open }) => setRegistrationOpen(open));
     void fetchProjectGroups().then(({ projects }) => setProjectGroups(projects));
+    void fetchEventLandingConfig().then(({ config }) => setEventConfig(config));
     const unsubRegs = subscribeToRegistrations(() => {
       void refreshList();
     });
@@ -151,10 +158,14 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
     const unsubProjects = subscribeToProjectGroups((projects) => {
       setProjectGroups(projects);
     });
+    const unsubEventConfig = subscribeToEventLandingConfig((config) => {
+      setEventConfig(config);
+    });
     return () => {
       unsubRegs();
       unsubStatus();
       unsubProjects();
+      unsubEventConfig();
     };
   }, [supabaseReady, refreshList]);
 
@@ -467,11 +478,24 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
             onSubmit={handleRegisterWalkIn}
             className="rounded-2xl border border-slate-700/80 bg-slate-900/90 p-5 shadow-xl backdrop-blur-xl space-y-4"
           >
-            <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
-              <UserPlus className="w-5 h-5 text-amber-300" />
-              <h2 className="font-display text-base font-bold text-white">
-                Register Walk-In Guest
-              </h2>
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <UserPlus className="w-5 h-5 text-amber-300" />
+                <h2 className="font-display text-base font-bold text-white">
+                  Register Walk-In Guest
+                </h2>
+              </div>
+              {supabaseReady && (
+                <button
+                  type="button"
+                  onClick={() => setEditingEventDetails(true)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-amber-300 inline-flex items-center gap-1 cursor-pointer transition"
+                  title="Edit event date, venue, title, and sponsors"
+                >
+                  <Calendar className="w-3 h-3" />
+                  <span>Edit Event Details</span>
+                </button>
+              )}
             </div>
 
             <div className="space-y-1">
@@ -688,7 +712,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
                       onClick={async () => {
                         setDownloadingPass(true);
                         try {
-                          await downloadPartyPassPng(issuedPass);
+                          await downloadPartyPassPng(issuedPass, eventConfig);
                         } catch (err) {
                           console.warn('[kiosk] Failed to download pass PNG:', err);
                           setLoadError('Could not download pass PNG on this browser.');
@@ -705,7 +729,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
                       type="button"
                       onClick={async () => {
                         try {
-                          await printPartyPass(issuedPass);
+                          await printPartyPass(issuedPass, eventConfig);
                         } catch (err) {
                           setLoadError(
                             err instanceof Error ? err.message : 'Could not open print preview.'
@@ -956,6 +980,20 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
           </div>
         </section>
       </main>
+
+      {editingEventDetails && (
+        <EventDetailsEditor
+          config={eventConfig}
+          onSaved={(next) => {
+            setEventConfig(next);
+            setFormFeedback({
+              type: 'success',
+              text: 'Event details saved live for all guests!',
+            });
+          }}
+          onClose={() => setEditingEventDetails(false)}
+        />
+      )}
     </div>
   );
 };
