@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  Layers,
   LogOut,
   PauseCircle,
   Pencil,
@@ -30,10 +31,17 @@ import { EVENT_LANDING_CONFIG, EventLandingConfig, PROJECT_GROUPS } from '../dat
 import { downloadTextFile } from '../utils/csv';
 import { formatQrPayload } from '../utils/gateScanner';
 import { downloadPartyPassPng, prewarmPartyPassPng, printPartyPass } from '../utils/passImage';
-import { buildSeatingMap, resolveTableSeatAssignment } from '../utils/seatingMap';
+import {
+  DEFAULT_MAX_TABLES,
+  MAX_TABLE_NUMBER,
+  buildSeatingMap,
+  packGuestsIntoTables,
+  resolveTableSeatAssignment,
+} from '../utils/seatingMap';
 import { isSupabaseConfigured } from '../utils/supabaseClient';
 import {
   RegistrationRecord,
+  applyPackedSeating,
   deleteRegistration,
   exportRegistrationsCsv,
   fetchAppSettingsSnapshot,
@@ -83,6 +91,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
   const [eventConfig, setEventConfig] = useState<EventLandingConfig>(EVENT_LANDING_CONFIG);
   const [editingEventDetails, setEditingEventDetails] = useState(false);
   const [importingRoster, setImportingRoster] = useState(false);
+  const [packingSeating, setPackingSeating] = useState(false);
 
   const issuedPass = useMemo(() => {
     if (!issuedPassId) return null;
@@ -258,10 +267,11 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
     const parsedTable = editTableNum.trim() ? Number(editTableNum) : null;
     const parsedSeat = editSeatNum.trim() ? Number(editSeatNum) : null;
     if (
-      (parsedTable !== null && (!Number.isInteger(parsedTable) || parsedTable < 1)) ||
+      (parsedTable !== null &&
+        (!Number.isInteger(parsedTable) || parsedTable < 1 || parsedTable > MAX_TABLE_NUMBER)) ||
       (parsedSeat !== null && (!Number.isInteger(parsedSeat) || parsedSeat < 1 || parsedSeat > 10))
     ) {
-      setLoadError('Table must be ≥ 1 and Seat must be between 1 and 10.');
+      setLoadError(`Table must be between 1 and ${MAX_TABLE_NUMBER}, and Seat between 1 and 10.`);
       return;
     }
 
@@ -312,6 +322,49 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
       })
     );
     setEditingSeatingId(null);
+  };
+
+  const handlePackIntoTables = async () => {
+    if (!supabaseReady || packingSeating || records.length === 0) return;
+    setLoadError(null);
+    const plan = packGuestsIntoTables(records, { maxTables: DEFAULT_MAX_TABLES });
+    if (plan.updates.length === 0) {
+      setFormFeedback({
+        type: 'success',
+        text: `Seating is already packed into ${plan.tablesUsed} / ${plan.maxTables} tables.`,
+      });
+      return;
+    }
+    const overflowNote =
+      plan.overflowCount > 0
+        ? `\n\nNote: ${plan.overflowCount} guest(s) exceed 130 total seats and will be left unassigned.`
+        : '';
+    const confirmed = window.confirm(
+      `Re-pack ${plan.seatedCount} guests into ${plan.tablesUsed} / ${plan.maxTables} tables?\n\n` +
+        `• Projects with ≥ 10 members get dedicated full tables first.\n` +
+        `• Smaller projects (< 10) are grouped together so each project stays at one table.${overflowNote}`
+    );
+    if (!confirmed) return;
+
+    setPackingSeating(true);
+    const res = await applyPackedSeating(plan.updates);
+    setPackingSeating(false);
+    if (!res.ok) {
+      setLoadError(res.error ?? 'Failed to pack seating.');
+      return;
+    }
+    const updateMap = new Map(plan.updates.map((u) => [u.id, u]));
+    setRecords((prev) =>
+      prev.map((r) => {
+        const u = updateMap.get(r.id);
+        return u ? { ...r, table_number: u.tableNumber, seat_number: u.seatNumber } : r;
+      })
+    );
+    setTableFilter(null);
+    setFormFeedback({
+      type: 'success',
+      text: `Packed ${plan.seatedCount} guests cleanly into ${plan.tablesUsed} / ${plan.maxTables} tables!`,
+    });
   };
 
   const suspiciousMap = useMemo(() => findSuspiciousDuplicateIds(records), [records]);
@@ -795,6 +848,18 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
                   <span>Import Roster</span>
                 </button>
               )}
+              {supabaseReady && records.length > 0 && (
+                <button
+                  type="button"
+                  disabled={packingSeating}
+                  onClick={() => void handlePackIntoTables()}
+                  title="Keep ≥10-member projects on dedicated tables and pack <10 projects together into 13 tables"
+                  className="px-2.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-45 border border-sky-400/40 text-[11px] font-semibold text-sky-200 inline-flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>{packingSeating ? 'Packing...' : `Pack into ${DEFAULT_MAX_TABLES} Tables`}</span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={records.length === 0}
@@ -824,6 +889,16 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
 
           {tableSummaries.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 pb-3 mb-3 border-b border-slate-800/80">
+              <span
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                  tableSummaries.some((t) => t.table > DEFAULT_MAX_TABLES) ||
+                  tableSummaries.length > DEFAULT_MAX_TABLES
+                    ? 'bg-rose-950/70 text-rose-200 border-rose-500/50'
+                    : 'bg-emerald-950/50 text-emerald-200 border-emerald-500/40'
+                }`}
+              >
+                {tableSummaries.length} / {DEFAULT_MAX_TABLES} Tables Used
+              </span>
               <button
                 type="button"
                 onClick={() => setTableFilter(null)}

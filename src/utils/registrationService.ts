@@ -644,6 +644,61 @@ export async function moveOrSwapGuestSeat(
   };
 }
 
+export async function applyPackedSeating(
+  updates: Array<{ id: string; tableNumber: number | null; seatNumber: number | null }>
+): Promise<{ ok: boolean; error?: string }> {
+  if (updates.length === 0) return { ok: true };
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, error: 'Supabase is not configured yet.' };
+  }
+
+  const payload = updates.map((u) => ({
+    id: u.id,
+    table_number: u.tableNumber,
+    seat_number: u.seatNumber,
+  }));
+
+  const { error } = await client.rpc('repack_seating_into_tables', {
+    p_updates: payload,
+  });
+
+  if (!error) return { ok: true };
+
+  const code = (error as { code?: string }).code;
+  const msg = error.message || 'Failed to pack seating.';
+  const missingRpc =
+    code === 'PGRST202' ||
+    code === '42883' ||
+    msg.toLowerCase().includes('repack_seating_into_tables');
+
+  if (!missingRpc) {
+    return { ok: false, error: msg };
+  }
+
+  // Fallback when repack_seating_into_tables RPC is not yet deployed
+  const ids = updates.map((u) => u.id);
+  const { error: clearErr } = await client
+    .from('registrations')
+    .update({ table_number: null, seat_number: null })
+    .in('id', ids);
+
+  if (clearErr) {
+    return { ok: false, error: clearErr.message };
+  }
+
+  for (const upd of updates) {
+    const res = await updateGuestSeating(upd.id, {
+      tableNumber: upd.tableNumber,
+      seatNumber: upd.seatNumber,
+    });
+    if (!res.ok) {
+      return { ok: false, error: res.error ?? 'Failed while applying packed seating.' };
+    }
+  }
+  return { ok: true };
+}
+
 function escapeCsvCell(value: string): string {
   const safe = sanitizeCsvFormula(value);
   if (/[",\r\n]/.test(safe)) {

@@ -161,25 +161,53 @@ set search_path = public
 as $$
 declare
   v_project text := coalesce(nullif(trim(p_project), ''), 'Other / Walk-in');
+  v_max_tables integer := 13;
   v_table integer;
   v_seat integer;
 begin
   perform pg_advisory_xact_lock(hashtext('vonotec_seating'));
 
-  -- Find earliest table with this project that has fewer than 10 total guests across all projects
+  -- 1. Find earliest table (1..13) with this project that has fewer than 10 total guests
   select r.table_number
   into v_table
   from public.registrations r
   where r.table_number is not null
+    and r.table_number between 1 and v_max_tables
   group by r.table_number
   having count(*) < 10
      and bool_or(lower(trim(r.project_name)) = lower(v_project))
   order by r.table_number asc
   limit 1;
 
-  -- If none available, allocate the next unused table number globally
+  -- 2. Otherwise allocate the lowest unused table in 1..13
   if v_table is null then
-    select coalesce(max(r.table_number), 0) + 1
+    select t.tbl
+    into v_table
+    from generate_series(1, v_max_tables) as t(tbl)
+    where not exists (
+      select 1
+      from public.registrations r
+      where r.table_number = t.tbl
+    )
+    order by t.tbl asc
+    limit 1;
+  end if;
+
+  -- 3. If all 13 tables are already in use, share the table in 1..13 with the most open seats
+  if v_table is null then
+    select r.table_number
+    into v_table
+    from public.registrations r
+    where r.table_number between 1 and v_max_tables
+    group by r.table_number
+    having count(*) < 10
+    order by count(*) asc, r.table_number asc
+    limit 1;
+  end if;
+
+  -- 4. Only if all 130 seats across tables 1..13 are full, spill to table 14+
+  if v_table is null then
+    select greatest(v_max_tables + 1, coalesce(max(r.table_number), v_max_tables) + 1)
     into v_table
     from public.registrations r;
   end if;
@@ -199,7 +227,7 @@ begin
 
   -- Never double-book Seat 1: if the table is unexpectedly full, spill to a new table
   if v_seat is null then
-    select coalesce(max(r.table_number), 0) + 1
+    select greatest(v_max_tables + 1, coalesce(max(r.table_number), v_max_tables) + 1)
     into v_table
     from public.registrations r;
     v_seat := 1;
@@ -208,6 +236,50 @@ begin
   return query select v_table, v_seat;
 end;
 $$;
+
+create or replace function public.repack_seating_into_tables(p_updates jsonb)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_item jsonb;
+  v_count integer := 0;
+begin
+  if not public.is_admin() then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  if p_updates is null or jsonb_typeof(p_updates) <> 'array' then
+    return 0;
+  end if;
+
+  perform pg_advisory_xact_lock(hashtext('vonotec_seating'));
+
+  -- Clear seats for target guests first so unique (table_number, seat_number) stays valid
+  update public.registrations r
+  set table_number = null, seat_number = null
+  where r.id in (
+    select (elem->>'id')::uuid
+    from jsonb_array_elements(p_updates) as elem
+    where elem->>'id' is not null
+  );
+
+  for v_item in select * from jsonb_array_elements(p_updates) loop
+    update public.registrations r
+    set
+      table_number = nullif(v_item->>'table_number', '')::integer,
+      seat_number = nullif(v_item->>'seat_number', '')::integer
+    where r.id = (v_item->>'id')::uuid;
+    v_count := v_count + 1;
+  end loop;
+
+  return v_count;
+end;
+$$;
+
+grant execute on function public.repack_seating_into_tables(jsonb) to authenticated;
 
 create or replace function public.move_or_swap_guest_seat(
   p_guest_id uuid,

@@ -3,6 +3,7 @@ import { RegistrationRecord } from '../registrationService';
 import {
   buildSeatingMap,
   findNextOpenSeat,
+  packGuestsIntoTables,
   planMoveGuestToSeat,
   resolveTableSeatAssignment,
 } from '../seatingMap';
@@ -136,5 +137,50 @@ describe('seatingMap', () => {
       targetTable: 2,
       targetSeat: 1,
     });
+
+    const hugeTableAssign = resolveTableSeatAssignment(fullTableRecords, 'extra', 99999999, null);
+    expect(hugeTableAssign.ok).toBe(false);
+    expect(hugeTableAssign.error).toContain('200');
+  });
+
+  it('packs >=10 projects onto dedicated tables first and combines <10 projects together within 13 tables', () => {
+    const records: RegistrationRecord[] = [
+      // 13 members in Alpha -> 10 on Table 1, 3 remainder grouped with small teams
+      ...Array.from({ length: 13 }, (_, i) =>
+        makeGuest(`a${i}`, `Alpha ${i}`, 'Project Alpha', i + 1, 1)
+      ),
+      // 6 members in Beta (<10)
+      ...Array.from({ length: 6 }, (_, i) =>
+        makeGuest(`b${i}`, `Beta ${i}`, 'Project Beta', 14, 1)
+      ),
+      // 4 members in Gamma (<10) -> fits with Beta (6 + 4 = 10) on Table 2!
+      ...Array.from({ length: 4 }, (_, i) =>
+        makeGuest(`g${i}`, `Gamma ${i}`, 'Project Gamma', 15, 1)
+      ),
+      // 3 members in Delta (<10) -> fits with Alpha's 3 remainder (3 + 3 = 6) on Table 3!
+      ...Array.from({ length: 3 }, (_, i) =>
+        makeGuest(`d${i}`, `Delta ${i}`, 'Project Delta', 16, 1)
+      ),
+    ];
+
+    const packed = packGuestsIntoTables(records, { maxTables: 13, seatsPerTable: 10 });
+    expect(packed.tablesUsed).toBe(3);
+    expect(packed.seatedCount).toBe(26);
+    expect(packed.overflowCount).toBe(0);
+
+    // Every Beta member sits on the exact same table, and every Gamma member sits on the exact same table
+    const updateById = new Map(packed.updates.map((u) => [u.id, u]));
+    const tableOf = (id: string) => {
+      const u = updateById.get(id);
+      if (u) return u.tableNumber;
+      return records.find((r) => r.id === id)?.table_number ?? null;
+    };
+
+    const betaTables = new Set(Array.from({ length: 6 }, (_, i) => tableOf(`b${i}`)));
+    const gammaTables = new Set(Array.from({ length: 4 }, (_, i) => tableOf(`g${i}`)));
+    const deltaTables = new Set(Array.from({ length: 3 }, (_, i) => tableOf(`d${i}`)));
+    expect(betaTables.size).toBe(1);
+    expect(gammaTables.size).toBe(1);
+    expect(deltaTables.size).toBe(1);
   });
 });

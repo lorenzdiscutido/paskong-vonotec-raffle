@@ -1,6 +1,8 @@
 import { RegistrationRecord } from './registrationService';
 
 export const DEFAULT_SEATS_PER_TABLE = 10;
+export const DEFAULT_MAX_TABLES = 13;
+export const MAX_TABLE_NUMBER = 200;
 
 export interface SeatingSlot {
   seatNumber: number;
@@ -267,8 +269,14 @@ export function resolveTableSeatAssignment(
   }
 
   const tableNum = targetTable as number;
-  if (!Number.isInteger(tableNum) || tableNum < 1) {
-    return { ok: false, error: 'Table number must be 1 or greater.', targetTable: null, targetSeat: null, updates: [] };
+  if (!Number.isInteger(tableNum) || tableNum < 1 || tableNum > MAX_TABLE_NUMBER) {
+    return {
+      ok: false,
+      error: `Table number must be between 1 and ${MAX_TABLE_NUMBER}.`,
+      targetTable: null,
+      targetSeat: null,
+      updates: [],
+    };
   }
 
   if (targetSeat === null) {
@@ -313,5 +321,144 @@ export function resolveTableSeatAssignment(
     targetSeat,
     updates: planned.updates,
     swappedWith: planned.swappedWith,
+  };
+}
+
+export interface PackedSeatUpdate {
+  id: string;
+  tableNumber: number | null;
+  seatNumber: number | null;
+}
+
+export interface PackGuestsIntoTablesResult {
+  updates: PackedSeatUpdate[];
+  tablesUsed: number;
+  maxTables: number;
+  seatedCount: number;
+  overflowCount: number;
+}
+
+/**
+ * Packs guests into at most `maxTables` (default 13) x `seatsPerTable` (default 10):
+ * 1. Projects with >= 10 attendees get dedicated full tables first.
+ * 2. Remaining groups (< 10) are bin-packed (largest first) onto tables where every member fits together.
+ * 3. If total tables would exceed `maxTables`, any leftover guests fill remaining open seats across 1..maxTables.
+ */
+export function packGuestsIntoTables(
+  records: RegistrationRecord[],
+  options?: { maxTables?: number; seatsPerTable?: number }
+): PackGuestsIntoTablesResult {
+  const maxTables = Math.max(1, options?.maxTables ?? DEFAULT_MAX_TABLES);
+  const capacity = Math.max(1, options?.seatsPerTable ?? DEFAULT_SEATS_PER_TABLE);
+
+  if (records.length === 0) {
+    return { updates: [], tablesUsed: 0, maxTables, seatedCount: 0, overflowCount: 0 };
+  }
+
+  const byProject = new Map<string, RegistrationRecord[]>();
+  for (const rec of records) {
+    const proj = rec.project_name?.trim() || 'Other / Walk-in';
+    const key = proj.toLowerCase();
+    const list = byProject.get(key);
+    if (list) {
+      list.push(rec);
+    } else {
+      byProject.set(key, [rec]);
+    }
+  }
+
+  const projectGroups = Array.from(byProject.values()).map((group) =>
+    [...group].sort(
+      (a, b) => a.created_at.localeCompare(b.created_at) || a.full_name.localeCompare(b.full_name)
+    )
+  );
+  projectGroups.sort((a, b) => b.length - a.length);
+
+  // Table occupancy: array of seat counts per opened table (1-indexed via idx + 1)
+  const tableOccupancy: number[] = [];
+  const assignments = new Map<string, { tableNumber: number | null; seatNumber: number | null }>();
+  const smallGroups: RegistrationRecord[][] = [];
+
+  const assignToTable = (tableIdx: number, guests: RegistrationRecord[]) => {
+    const startSeat = tableOccupancy[tableIdx] + 1;
+    for (let i = 0; i < guests.length; i++) {
+      assignments.set(guests[i].id, {
+        tableNumber: tableIdx + 1,
+        seatNumber: startSeat + i,
+      });
+    }
+    tableOccupancy[tableIdx] += guests.length;
+  };
+
+  // Phase 1: Dedicated full tables for projects with >= capacity members
+  for (const group of projectGroups) {
+    let offset = 0;
+    while (group.length - offset >= capacity && tableOccupancy.length < maxTables) {
+      tableOccupancy.push(0);
+      assignToTable(tableOccupancy.length - 1, group.slice(offset, offset + capacity));
+      offset += capacity;
+    }
+    if (offset < group.length) {
+      smallGroups.push(group.slice(offset));
+    }
+  }
+
+  // Phase 2: Pack <10 groups (largest first) together on a table where all members fit
+  smallGroups.sort((a, b) => b.length - a.length);
+  const spillGuests: RegistrationRecord[] = [];
+
+  for (const group of smallGroups) {
+    if (group.length <= capacity) {
+      const existingIdx = tableOccupancy.findIndex((used) => capacity - used >= group.length);
+      if (existingIdx !== -1) {
+        assignToTable(existingIdx, group);
+        continue;
+      }
+      if (tableOccupancy.length < maxTables) {
+        tableOccupancy.push(0);
+        assignToTable(tableOccupancy.length - 1, group);
+        continue;
+      }
+    }
+    spillGuests.push(...group);
+  }
+
+  // Phase 3: Fill any remaining open seats across tables 1..maxTables before overflowing
+  let overflowCount = 0;
+  for (const guest of spillGuests) {
+    const openIdx = tableOccupancy.findIndex((used) => used < capacity);
+    if (openIdx !== -1) {
+      assignToTable(openIdx, [guest]);
+    } else if (tableOccupancy.length < maxTables) {
+      tableOccupancy.push(0);
+      assignToTable(tableOccupancy.length - 1, [guest]);
+    } else {
+      assignments.set(guest.id, { tableNumber: null, seatNumber: null });
+      overflowCount += 1;
+    }
+  }
+
+  const updates: PackedSeatUpdate[] = [];
+  let seatedCount = 0;
+  for (const rec of records) {
+    const next = assignments.get(rec.id) ?? { tableNumber: null, seatNumber: null };
+    if (next.tableNumber !== null && next.seatNumber !== null) {
+      seatedCount += 1;
+    }
+    if (rec.table_number !== next.tableNumber || rec.seat_number !== next.seatNumber) {
+      updates.push({
+        id: rec.id,
+        tableNumber: next.tableNumber,
+        seatNumber: next.seatNumber,
+      });
+    }
+  }
+
+  return {
+    updates,
+    tablesUsed: tableOccupancy.filter((c) => c > 0).length,
+    maxTables,
+    seatedCount,
+    overflowCount,
   };
 }
