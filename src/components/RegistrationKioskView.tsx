@@ -43,6 +43,7 @@ import {
   RegistrationRecord,
   applyPackedSeating,
   deleteRegistration,
+  deleteRegistrationsByIds,
   exportRegistrationsCsv,
   fetchAppSettingsSnapshot,
   fetchRegistrations,
@@ -92,6 +93,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
   const [editingEventDetails, setEditingEventDetails] = useState(false);
   const [importingRoster, setImportingRoster] = useState(false);
   const [packingSeating, setPackingSeating] = useState(false);
+  const [clearingRoster, setClearingRoster] = useState(false);
 
   const issuedPass = useMemo(() => {
     if (!issuedPassId) return null;
@@ -260,6 +262,32 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
     } else {
       setLoadError(res.error ?? 'Failed to remove registration.');
     }
+  };
+
+  const handleBulkClearRoster = async () => {
+    if (!supabaseReady || clearingRoster || records.length === 0) return;
+    const typed = window.prompt(
+      `Permanently delete ALL ${records.length} registration(s) from the live database?\n\nType DELETE to confirm:`
+    );
+    if (typed !== 'DELETE') return;
+
+    setLoadError(null);
+    setClearingRoster(true);
+    const ids = records.map((r) => r.id);
+    const res = await deleteRegistrationsByIds(ids);
+    setClearingRoster(false);
+    if (!res.ok) {
+      setLoadError(res.error ?? 'Failed to clear registrations.');
+      void refreshList();
+      return;
+    }
+    setRecords([]);
+    setTableFilter(null);
+    closePassPreview();
+    setFormFeedback({
+      type: 'success',
+      text: `Cleared ${res.deletedCount} registration(s) from the database.`,
+    });
   };
 
   const handleSaveSeating = async (rec: RegistrationRecord) => {
@@ -874,6 +902,18 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
                 <Download className="w-3.5 h-3.5" />
                 <span>Export CSV</span>
               </button>
+              {supabaseReady && records.length > 0 && (
+                <button
+                  type="button"
+                  disabled={clearingRoster}
+                  onClick={() => void handleBulkClearRoster()}
+                  title="Permanently delete all registrations (requires typing DELETE)"
+                  className="px-2.5 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900/80 disabled:opacity-45 border border-rose-500/40 text-[11px] font-semibold text-rose-200 inline-flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{clearingRoster ? 'Clearing...' : 'Clear All'}</span>
+                </button>
+              )}
               <div className="relative flex-1 sm:w-56">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input

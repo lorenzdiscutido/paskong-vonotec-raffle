@@ -509,6 +509,28 @@ export async function deleteRegistration(id: string): Promise<{ ok: boolean; err
   return { ok: true };
 }
 
+export async function deleteRegistrationsByIds(
+  ids: string[]
+): Promise<{ ok: boolean; deletedCount: number; error?: string }> {
+  if (ids.length === 0) return { ok: true, deletedCount: 0 };
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, deletedCount: 0, error: 'Supabase is not configured yet.' };
+  }
+
+  let deletedCount = 0;
+  const CHUNK_SIZE = 200;
+  for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+    const chunk = ids.slice(i, i + CHUNK_SIZE);
+    const { error } = await client.from('registrations').delete().in('id', chunk);
+    if (error) {
+      return { ok: false, deletedCount, error: error.message };
+    }
+    deletedCount += chunk.length;
+  }
+  return { ok: true, deletedCount };
+}
+
 export async function updateGuestSeating(
   id: string,
   seating: { projectName?: string; tableNumber?: number | null; seatNumber?: number | null }
