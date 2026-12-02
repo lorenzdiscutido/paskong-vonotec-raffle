@@ -163,7 +163,7 @@ describe('seatingMap', () => {
       ),
     ];
 
-    const packed = packGuestsIntoTables(records, { maxTables: 13, seatsPerTable: 10 });
+    const packed = packGuestsIntoTables(records, { maxTables: 15, seatsPerTable: 10 });
     expect(packed.tablesUsed).toBe(3);
     expect(packed.seatedCount).toBe(26);
     expect(packed.overflowCount).toBe(0);

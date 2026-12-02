@@ -31,6 +31,7 @@ export interface RegisterAttendeeInput {
   contactNumber?: string;
   projectName?: string;
   source: RegistrationSource;
+  doorVerified?: boolean;
 }
 
 export interface RegisterAttendeeResult {
@@ -162,6 +163,7 @@ export async function registerAttendee(
   let inserted: RegistrationRecord | null;
   let error: { code?: string; message?: string; details?: string } | null;
 
+  const shouldDoorVerify = input.doorVerified ?? input.source === 'kiosk';
   if (input.source === 'mobile') {
     const res = await client.rpc('register_guest', {
       p_full_name: fullName,
@@ -183,7 +185,7 @@ export async function registerAttendee(
         device_id: null,
         source: input.source,
         project_name: projectName,
-        door_checked_in_at: input.source === 'kiosk' ? new Date().toISOString() : null,
+        door_checked_in_at: shouldDoorVerify ? new Date().toISOString() : null,
       })
       .select()
       .single();
@@ -403,6 +405,7 @@ export async function bulkImportRegistrations(
       email: row.email,
       contactNumber: row.contactNumber,
       source: 'kiosk',
+      doorVerified: false,
     });
 
     if (res.ok && res.record) {

@@ -534,5 +534,12 @@ describe('registrationService', () => {
       errors: [],
     });
     expect(upsertMock).toHaveBeenCalledOnce();
+    expect(insertMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        full_name: 'Jose Rizal',
+        source: 'kiosk',
+        door_checked_in_at: null,
+      })
+    );
   });
 });

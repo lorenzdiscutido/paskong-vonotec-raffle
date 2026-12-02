@@ -161,13 +161,13 @@ set search_path = public
 as $$
 declare
   v_project text := coalesce(nullif(trim(p_project), ''), 'Other / Walk-in');
-  v_max_tables integer := 13;
+  v_max_tables integer := 15;
   v_table integer;
   v_seat integer;
 begin
   perform pg_advisory_xact_lock(hashtext('vonotec_seating'));
 
-  -- 1. Find earliest table (1..13) with this project that has fewer than 10 total guests
+  -- 1. Find earliest table (1..15) with this project that has fewer than 10 total guests
   select r.table_number
   into v_table
   from public.registrations r
@@ -179,7 +179,7 @@ begin
   order by r.table_number asc
   limit 1;
 
-  -- 2. Otherwise allocate the lowest unused table in 1..13
+  -- 2. Otherwise allocate the lowest unused table in 1..15
   if v_table is null then
     select t.tbl
     into v_table
@@ -193,7 +193,7 @@ begin
     limit 1;
   end if;
 
-  -- 3. If all 13 tables are already in use, share the table in 1..13 with the most open seats
+  -- 3. If all 15 tables are already in use, share the table in 1..15 with the most open seats
   if v_table is null then
     select r.table_number
     into v_table
@@ -205,7 +205,7 @@ begin
     limit 1;
   end if;
 
-  -- 4. Only if all 130 seats across tables 1..13 are full, spill to table 14+
+  -- 4. Only if all 150 seats across tables 1..15 are full, spill to table 16+
   if v_table is null then
     select greatest(v_max_tables + 1, coalesce(max(r.table_number), v_max_tables) + 1)
     into v_table

@@ -1,7 +1,7 @@
 import { RegistrationRecord } from './registrationService';
 
 export const DEFAULT_SEATS_PER_TABLE = 10;
-export const DEFAULT_MAX_TABLES = 13;
+export const DEFAULT_MAX_TABLES = 15;
 export const MAX_TABLE_NUMBER = 200;
 
 export interface SeatingSlot {
@@ -339,7 +339,7 @@ export interface PackGuestsIntoTablesResult {
 }
 
 /**
- * Packs guests into at most `maxTables` (default 13) x `seatsPerTable` (default 10):
+ * Packs guests into at most `maxTables` (default 15) x `seatsPerTable` (default 10):
  * 1. Projects with >= 10 attendees get dedicated full tables first.
  * 2. Remaining groups (< 10) are bin-packed (largest first) onto tables where every member fits together.
  * 3. If total tables would exceed `maxTables`, any leftover guests fill remaining open seats across 1..maxTables.

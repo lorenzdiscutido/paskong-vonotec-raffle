@@ -94,7 +94,7 @@ export const RosterImportModal: React.FC<RosterImportModalProps> = ({
                 Pre-Load Attendees &amp; Projects
               </h2>
               <p className="text-[11px] text-slate-400">
-                Upload a CSV or paste Name + Project lines — fits within 13 tables (use Pack into 13 Tables afterward to merge &lt;10 teams)
+                Upload a CSV or paste Name + Project lines — fits within 15 tables (use Pack into 15 Tables afterward to merge &lt;10 teams)
               </p>
             </div>
           </div>

@@ -33,6 +33,7 @@ import { formatQrPayload } from '../utils/gateScanner';
 import { downloadPartyPassPng, prewarmPartyPassPng, printPartyPass } from '../utils/passImage';
 import {
   DEFAULT_MAX_TABLES,
+  DEFAULT_SEATS_PER_TABLE,
   MAX_TABLE_NUMBER,
   buildSeatingMap,
   packGuestsIntoTables,
@@ -365,7 +366,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
     }
     const overflowNote =
       plan.overflowCount > 0
-        ? `\n\nNote: ${plan.overflowCount} guest(s) exceed 130 total seats and will be left unassigned.`
+        ? `\n\nNote: ${plan.overflowCount} guest(s) exceed ${DEFAULT_MAX_TABLES * DEFAULT_SEATS_PER_TABLE} total seats and will be left unassigned.`
         : '';
     const confirmed = window.confirm(
       `Re-pack ${plan.seatedCount} guests into ${plan.tablesUsed} / ${plan.maxTables} tables?\n\n` +
@@ -881,7 +882,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
                   type="button"
                   disabled={packingSeating}
                   onClick={() => void handlePackIntoTables()}
-                  title="Keep ≥10-member projects on dedicated tables and pack <10 projects together into 13 tables"
+                  title={`Keep ≥10-member projects on dedicated tables and pack <10 projects together into ${DEFAULT_MAX_TABLES} tables`}
                   className="px-2.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-45 border border-sky-400/40 text-[11px] font-semibold text-sky-200 inline-flex items-center gap-1.5 cursor-pointer transition"
                 >
                   <Layers className="w-3.5 h-3.5" />
