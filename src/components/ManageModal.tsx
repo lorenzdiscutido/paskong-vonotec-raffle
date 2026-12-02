@@ -1348,12 +1348,12 @@ export const ManageModal: React.FC<ManageModalProps> = ({
                             return;
                           }
                           const verifiedOnly = settings.rafflePoolMode !== 'all_registered';
-                          const { addedCount, removedCount } = mergeRegistrationsIntoParticipants(
+                          const { addedCount, removedCount, updatedCount } = mergeRegistrationsIntoParticipants(
                             participants,
                             records,
                             { verifiedOnly }
                           );
-                          if (addedCount > 0 || removedCount > 0) {
+                          if (addedCount > 0 || removedCount > 0 || updatedCount > 0) {
                             setParticipants(
                               (prev) =>
                                 mergeRegistrationsIntoParticipants(prev, records, {

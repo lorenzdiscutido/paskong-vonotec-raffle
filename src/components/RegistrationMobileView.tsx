@@ -8,6 +8,7 @@ import {
   Clock,
   Download,
   Lock,
+  Search,
   Sparkles,
   Ticket,
   UserCheck,
@@ -21,6 +22,7 @@ import {
   RegistrationRecord,
   fetchRegistrationOpen,
   getGuestPassStatus,
+  recoverGuestPass,
   registerAttendee,
   subscribeToRegistrationStatus,
 } from '../utils/registrationService';
@@ -39,6 +41,9 @@ export const RegistrationMobileView: React.FC = () => {
   const [email, setEmail] = useState('');
   const [contactNumber, setContactNumber] = useState('');
   const [projectName, setProjectName] = useState('');
+  const [recoverMode, setRecoverMode] = useState(false);
+  const [recoverName, setRecoverName] = useState('');
+  const [recoverContact, setRecoverContact] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [registrationOpen, setRegistrationOpen] = useState(true);
@@ -184,6 +189,23 @@ export const RegistrationMobileView: React.FC = () => {
       origin: { y: 0.6 },
       colors: ['#18355e', '#d63f22', '#fbbf24', '#10b981', '#ffffff'],
     });
+  };
+
+  const handleRecoverSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSubmitting(true);
+
+    const res = await recoverGuestPass(recoverName, recoverContact);
+    setSubmitting(false);
+
+    if (!res.ok || !res.record) {
+      setErrorMsg(res.error ?? 'Could not find your pass.');
+      return;
+    }
+
+    setSavedPass(res.record);
+    setRecoverMode(false);
   };
 
   if (!showForm) {
@@ -356,7 +378,7 @@ export const RegistrationMobileView: React.FC = () => {
               </p>
             </div>
           </div>
-        ) : (
+        ) : !recoverMode ? (
           /* Registration Form */
           <form
             onSubmit={handleSubmit}
@@ -481,6 +503,102 @@ export const RegistrationMobileView: React.FC = () => {
                     : 'Check In to the Party'}
               </span>
             </button>
+
+            <div className="pt-2 border-t border-slate-800/80 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg(null);
+                  setRecoverMode(true);
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300 hover:text-amber-200 cursor-pointer transition"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>Already registered? Find My Pass</span>
+              </button>
+            </div>
+          </form>
+        ) : (
+          <form
+            onSubmit={handleRecoverSubmit}
+            className="rounded-2xl border border-slate-700/80 bg-slate-900/90 p-5 sm:p-8 shadow-2xl backdrop-blur-xl space-y-5"
+          >
+            <div className="space-y-1">
+              <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                <Search className="w-4 h-4 text-amber-300" />
+                <span>Find Your Party Pass</span>
+              </h2>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Switched browsers or cleared cache? Enter the exact name and email or mobile number
+                you registered with to restore your QR pass &amp; table assignment.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <label
+                htmlFor="recover-full-name"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-300"
+              >
+                Registered Full Name <span className="text-rose-400">*</span>
+              </label>
+              <input
+                id="recover-full-name"
+                type="text"
+                required
+                value={recoverName}
+                onChange={(e) => setRecoverName(e.target.value)}
+                placeholder="e.g. Juan Dela Cruz"
+                autoComplete="name"
+                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label
+                htmlFor="recover-contact"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-300"
+              >
+                Registered Email or Mobile Number <span className="text-rose-400">*</span>
+              </label>
+              <input
+                id="recover-contact"
+                type="text"
+                required
+                value={recoverContact}
+                onChange={(e) => setRecoverContact(e.target.value)}
+                placeholder="e.g. juan@email.com or 0917 123 4567"
+                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+              />
+            </div>
+
+            {errorMsg && (
+              <div className="rounded-xl border border-rose-500/40 bg-rose-950/60 px-4 py-3 text-xs text-rose-200 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-300" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting || !supabaseReady}
+              className="vonotec-festive-btn w-full py-3.5 rounded-xl font-display font-bold text-base flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <Search className="w-4 h-4" />
+              <span>{submitting ? 'Searching...' : 'Retrieve My QR Pass'}</span>
+            </button>
+
+            <div className="pt-2 border-t border-slate-800/80 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg(null);
+                  setRecoverMode(false);
+                }}
+                className="text-xs font-semibold text-slate-300 hover:text-amber-200 cursor-pointer transition"
+              >
+                New guest? Back to Registration
+              </button>
+            </div>
           </form>
         )}
           </div>

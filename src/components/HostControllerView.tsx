@@ -146,12 +146,12 @@ export const HostControllerView: React.FC<HostControllerViewProps> = ({ embedded
     const syncCloud = async () => {
       const { records, error } = await fetchRegistrations();
       if (cancelled || error) return;
-      const { merged, addedCount, removedCount } = mergeRegistrationsIntoParticipants(
+      const { merged, addedCount, removedCount, updatedCount } = mergeRegistrationsIntoParticipants(
         stateRef.current.participants,
         records,
         { verifiedOnly: stateRef.current.settings.rafflePoolMode !== 'all_registered' }
       );
-      if (addedCount > 0 || removedCount > 0) {
+      if (addedCount > 0 || removedCount > 0 || updatedCount > 0) {
         stateRef.current = { ...stateRef.current, participants: merged };
         setParticipants(merged);
         saveToStorage(STORAGE_KEYS.participants, merged);

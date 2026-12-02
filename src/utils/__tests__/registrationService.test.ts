@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createClient } from '@supabase/supabase-js';
+import * as supabaseClientModule from '../supabaseClient';
 import { Participant } from '../../types/raffle';
 import {
   RegistrationRecord,
@@ -10,7 +12,12 @@ import {
   normalizeEmail,
   normalizeNameKey,
   normalizePhoneDigits,
+  recoverGuestPass,
 } from '../registrationService';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('registrationService', () => {
   it('normalizes names consistently for duplicate detection', () => {
@@ -237,5 +244,104 @@ describe('registrationService', () => {
     expect(lines[0]).toBe('Name,Project,Table,Seat,Email,Phone,Source,Door Verified,Registered At');
     expect(lines[1]).toContain('"Juan, Jr.",Project Alpha,Table 1,Seat 3');
     expect(lines[2]).toContain('Maria Santos,Project Beta,Table 2,Seat 1');
+  });
+
+  it('syncs project and table/seat into department/title for new and updated reg_ participants without altering active/weight', () => {
+    const existing: Participant[] = [
+      {
+        id: 'reg_u-1',
+        name: 'Juan Dela Cruz',
+        department: 'Project Alpha',
+        title: 'Table 1 · Seat 1',
+        weight: 3,
+        active: false,
+      },
+    ];
+    const cloudRecords: RegistrationRecord[] = [
+      {
+        id: 'u-1',
+        full_name: 'Juan Dela Cruz',
+        email: 'juan@vonotec.com',
+        contact_number: null,
+        source: 'mobile',
+        project_name: 'Project Beta',
+        table_number: 2,
+        seat_number: 5,
+        created_at: '2026-12-01T09:00:00Z',
+      },
+      {
+        id: 'u-2',
+        full_name: 'Ana Reyes',
+        email: 'ana@vonotec.com',
+        contact_number: null,
+        source: 'mobile',
+        project_name: 'Head Office / Admin',
+        table_number: 3,
+        seat_number: 2,
+        created_at: '2026-12-01T09:05:00Z',
+      },
+    ];
+
+    const res = mergeRegistrationsIntoParticipants(existing, cloudRecords);
+    expect(res.addedCount).toBe(1);
+    expect(res.updatedCount).toBe(1);
+    expect(res.merged[0]).toMatchObject({
+      id: 'reg_u-1',
+      department: 'Project Beta',
+      title: 'Table 2 · Seat 5',
+      weight: 3,
+      active: false,
+    });
+    expect(res.merged[1]).toMatchObject({
+      id: 'reg_u-2',
+      department: 'Head Office / Admin',
+      title: 'Table 3 · Seat 2',
+      weight: 1,
+      active: true,
+    });
+  });
+
+  it('recovers a guest pass via recover_guest_pass RPC and reports not-found cleanly', async () => {
+    const fakeClient = createClient(
+      'https://example.supabase.co',
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.placeholder'
+    );
+    const rpcSpy = vi.spyOn(fakeClient, 'rpc');
+    vi.spyOn(supabaseClientModule, 'getSupabaseClient').mockReturnValue(fakeClient);
+
+    const record: RegistrationRecord = {
+      id: 'pass-1',
+      full_name: 'Juan Dela Cruz',
+      email: 'juan@vonotec.com',
+      contact_number: '09171234567',
+      source: 'mobile',
+      project_name: 'Project Alpha',
+      table_number: 1,
+      seat_number: 2,
+      created_at: '2026-12-01T09:00:00Z',
+    };
+
+    rpcSpy.mockResolvedValueOnce({
+      data: [record],
+      error: null,
+      count: null,
+      status: 200,
+      statusText: 'OK',
+      success: true,
+    });
+    const found = await recoverGuestPass('  Juan   Dela Cruz ', 'juan@vonotec.com');
+    expect(found).toEqual({ ok: true, record });
+
+    rpcSpy.mockResolvedValueOnce({
+      data: [],
+      error: null,
+      count: null,
+      status: 200,
+      statusText: 'OK',
+      success: true,
+    });
+    const missing = await recoverGuestPass('Nobody', '09170000000');
+    expect(missing.ok).toBe(false);
+    expect(missing.error).toContain('No matching pass found');
   });
 });

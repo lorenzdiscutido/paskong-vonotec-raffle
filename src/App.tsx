@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Flag,
   Maximize2,
@@ -18,22 +18,49 @@ import { RappellerState } from './utils/raceEngine';
 import { wishSound } from './utils/soundEngine';
 import { STORAGE_KEYS, loadFromStorage, saveToStorage } from './utils/storage';
 import { SyncMessage, createWishSyncChannel } from './utils/syncChannel';
-import { SummitRaceCanvas } from './components/SummitRaceCanvas';
-import { SplashRevealOverlay } from './components/SplashRevealOverlay';
-import { ManageModal } from './components/ManageModal';
-import { HostControllerView } from './components/HostControllerView';
 import { ClimbDurationInput } from './components/ClimbDurationInput';
 import { RegistrationMobileView } from './components/RegistrationMobileView';
-import { RegistrationKioskView } from './components/RegistrationKioskView';
-import { GateScannerView } from './components/GateScannerView';
-import { AdminPortal } from './components/AdminPortal';
-import { AdminAuthGate } from './components/AdminAuthGate';
 import { isSupabaseConfigured } from './utils/supabaseClient';
 import {
   fetchRegistrations,
   mergeRegistrationsIntoParticipants,
   subscribeToRegistrations,
 } from './utils/registrationService';
+
+const SummitRaceCanvas = lazy(() =>
+  import('./components/SummitRaceCanvas').then((m) => ({ default: m.SummitRaceCanvas }))
+);
+const SplashRevealOverlay = lazy(() =>
+  import('./components/SplashRevealOverlay').then((m) => ({ default: m.SplashRevealOverlay }))
+);
+const ManageModal = lazy(() =>
+  import('./components/ManageModal').then((m) => ({ default: m.ManageModal }))
+);
+const HostControllerView = lazy(() =>
+  import('./components/HostControllerView').then((m) => ({ default: m.HostControllerView }))
+);
+const RegistrationKioskView = lazy(() =>
+  import('./components/RegistrationKioskView').then((m) => ({ default: m.RegistrationKioskView }))
+);
+const GateScannerView = lazy(() =>
+  import('./components/GateScannerView').then((m) => ({ default: m.GateScannerView }))
+);
+const AdminPortal = lazy(() =>
+  import('./components/AdminPortal').then((m) => ({ default: m.AdminPortal }))
+);
+const AdminAuthGate = lazy(() =>
+  import('./components/AdminAuthGate').then((m) => ({ default: m.AdminAuthGate }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div className="min-h-dvh w-full bg-slate-950 text-slate-200 flex items-center justify-center p-6">
+      <div className="text-xs font-semibold tracking-widest uppercase text-amber-300 animate-pulse">
+        Loading Paskong Vonotec...
+      </div>
+    </div>
+  );
+}
 
 type ViewMode = 'admin' | 'stage' | 'controller' | 'projector' | 'kiosk' | 'scanner' | 'register';
 
@@ -59,52 +86,62 @@ export function App() {
 
   if (viewMode === 'controller') {
     return (
-      <AdminAuthGate
-        title="Host Remote Controller"
-        subtitle="Sign in with your organizer account to control the live raffle stage."
-      >
-        <HostControllerView />
-      </AdminAuthGate>
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <AdminAuthGate
+          title="Host Remote Controller"
+          subtitle="Sign in with your organizer account to control the live raffle stage."
+        >
+          <HostControllerView />
+        </AdminAuthGate>
+      </Suspense>
     );
   }
   if (viewMode === 'kiosk') {
     return (
-      <AdminAuthGate
-        title="Usher Check-In Kiosk"
-        subtitle="Sign in with your organizer account to check in walk-in guests."
-      >
-        <RegistrationKioskView />
-      </AdminAuthGate>
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <AdminAuthGate
+          title="Usher Check-In Kiosk"
+          subtitle="Sign in with your organizer account to check in walk-in guests."
+        >
+          <RegistrationKioskView />
+        </AdminAuthGate>
+      </Suspense>
     );
   }
   if (viewMode === 'scanner') {
     return (
-      <AdminAuthGate
-        title="Door QR Gate Scanner"
-        subtitle="Sign in with your organizer account to scan guest QR passes at the entrance."
-      >
-        <GateScannerView />
-      </AdminAuthGate>
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <AdminAuthGate
+          title="Door QR Gate Scanner"
+          subtitle="Sign in with your organizer account to scan guest QR passes at the entrance."
+        >
+          <GateScannerView />
+        </AdminAuthGate>
+      </Suspense>
     );
   }
   if (viewMode === 'projector') {
     return (
-      <AdminAuthGate
-        title="Clean Projector Display"
-        subtitle="Sign in once to unlock the synchronized projector feed."
-      >
-        <MainStageApp isProjector />
-      </AdminAuthGate>
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <AdminAuthGate
+          title="Clean Projector Display"
+          subtitle="Sign in once to unlock the synchronized projector feed."
+        >
+          <MainStageApp isProjector />
+        </AdminAuthGate>
+      </Suspense>
     );
   }
   if (viewMode === 'admin' || viewMode === 'stage') {
     return (
-      <AdminAuthGate
-        title="Paskong Vonotec Organizer Portal"
-        subtitle="Sign in with your organizer account to manage check-ins, scan passes, and run the raffle stage."
-      >
-        <AdminPortal renderStage={() => <MainStageApp isProjector={false} embeddedInPortal />} />
-      </AdminAuthGate>
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <AdminAuthGate
+          title="Paskong Vonotec Organizer Portal"
+          subtitle="Sign in with your organizer account to manage check-ins, scan passes, and run the raffle stage."
+        >
+          <AdminPortal renderStage={() => <MainStageApp isProjector={false} embeddedInPortal />} />
+        </AdminAuthGate>
+      </Suspense>
     );
   }
 
@@ -236,12 +273,12 @@ function MainStageApp({
       if (cancelled || error) return;
       const verifiedOnly = settings.rafflePoolMode !== 'all_registered';
       setParticipants((prev) => {
-        const { merged, addedCount, removedCount } = mergeRegistrationsIntoParticipants(
+        const { merged, addedCount, removedCount, updatedCount } = mergeRegistrationsIntoParticipants(
           prev,
           records,
           { verifiedOnly }
         );
-        return addedCount > 0 || removedCount > 0 ? merged : prev;
+        return addedCount > 0 || removedCount > 0 || updatedCount > 0 ? merged : prev;
       });
     };
 
@@ -704,20 +741,22 @@ function MainStageApp({
       }`}
     >
       {/* 1. Live 100-Story Skyscraper & Rappelling Race Canvas */}
-      <SummitRaceCanvas
-        theme={settings.theme}
-        stage={stage}
-        participants={participants}
-        targetWinnerCount={targetWinnerCount}
-        dramaIntensity={settings.dramaIntensity}
-        raceDurationSeconds={settings.raceDurationSeconds}
-        roundLabel={settings.currentRoundLabel}
-        sequenceKey={sequenceKey}
-        skipNonce={skipNonce}
-        onRaceComplete={handleRaceComplete}
-        onCaptionChange={setWishCaption}
-        onSkipRace={handleSkipRace}
-      />
+      <Suspense fallback={null}>
+        <SummitRaceCanvas
+          theme={settings.theme}
+          stage={stage}
+          participants={participants}
+          targetWinnerCount={targetWinnerCount}
+          dramaIntensity={settings.dramaIntensity}
+          raceDurationSeconds={settings.raceDurationSeconds}
+          roundLabel={settings.currentRoundLabel}
+          sequenceKey={sequenceKey}
+          skipNonce={skipNonce}
+          onRaceComplete={handleRaceComplete}
+          onCaptionChange={setWishCaption}
+          onSkipRace={handleSkipRace}
+        />
+      </Suspense>
 
       {/* 2. Skyscraper Ground Lobby Launcher (Idle Stage) */}
       {stage === 'idle' && (
@@ -1018,37 +1057,41 @@ function MainStageApp({
       )}
 
       {/* 3. Rooftop Champion Spotlight & Multi-Winner Podium */}
-      <SplashRevealOverlay
-        stage={stage}
-        results={currentBatch}
-        currentIndex={revealIndex}
-        theme={settings.theme}
-        onAdvanceSingle={handleAdvanceSingle}
-        onSkipToEnd={handleSkipRevealToEnd}
-        onCloseSummary={() => {
-          wishSound.playUiClick();
-          setStage('idle');
-        }}
-        onMarkAbsent={handleMarkAbsent}
-        onReRaceAbsent={handleReRaceAbsent}
-        onCardUnveiled={() => wishSound.playCardUnveil()}
-      />
+      <Suspense fallback={null}>
+        <SplashRevealOverlay
+          stage={stage}
+          results={currentBatch}
+          currentIndex={revealIndex}
+          theme={settings.theme}
+          onAdvanceSingle={handleAdvanceSingle}
+          onSkipToEnd={handleSkipRevealToEnd}
+          onCloseSummary={() => {
+            wishSound.playUiClick();
+            setStage('idle');
+          }}
+          onMarkAbsent={handleMarkAbsent}
+          onReRaceAbsent={handleReRaceAbsent}
+          onCardUnveiled={() => wishSound.playCardUnveil()}
+        />
+      </Suspense>
 
       {/* 4. Rappellers & Race Management Modal */}
-      {!isProjector && (
-        <ManageModal
-          isOpen={modalOpen}
-          initialTab={modalTab}
-          onClose={() => setModalOpen(false)}
-          participants={participants}
-          setParticipants={setParticipants}
-          history={history}
-          setHistory={setHistory}
-          settings={settings}
-          setSettings={setSettings}
-          onResetDemo={handleResetDemo}
-          onPlayClick={() => wishSound.playUiClick()}
-        />
+      {!isProjector && modalOpen && (
+        <Suspense fallback={null}>
+          <ManageModal
+            isOpen={modalOpen}
+            initialTab={modalTab}
+            onClose={() => setModalOpen(false)}
+            participants={participants}
+            setParticipants={setParticipants}
+            history={history}
+            setHistory={setHistory}
+            settings={settings}
+            setSettings={setSettings}
+            onResetDemo={handleResetDemo}
+            onPlayClick={() => wishSound.playUiClick()}
+          />
+        </Suspense>
       )}
     </div>
   );

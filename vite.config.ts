@@ -9,6 +9,12 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes('node_modules/@supabase')) {
+            return 'supabase';
+          }
+          if (id.includes('node_modules/html5-qrcode')) {
+            return 'scanner';
+          }
           if (
             id.includes('node_modules/react') ||
             id.includes('node_modules/react-dom') ||

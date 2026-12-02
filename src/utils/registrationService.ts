@@ -280,6 +280,51 @@ export async function signOutAdmin(): Promise<void> {
   await client.auth.signOut();
 }
 
+export async function recoverGuestPass(
+  fullName: string,
+  contact: string
+): Promise<{ ok: boolean; record?: RegistrationRecord; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return {
+      ok: false,
+      error: 'Registration database is not configured yet. Please ask the event host.',
+    };
+  }
+
+  const cleanName = fullName.trim().replace(/\s+/g, ' ');
+  const cleanContact = contact.trim();
+  if (cleanName.length < 2 || cleanContact.length < 4) {
+    return {
+      ok: false,
+      error: 'Enter your registered full name and email or mobile number.',
+    };
+  }
+
+  try {
+    const { data, error } = await client.rpc('recover_guest_pass', {
+      p_full_name: cleanName,
+      p_contact: cleanContact,
+    });
+    if (error) {
+      return { ok: false, error: error.message || 'Could not look up your pass right now.' };
+    }
+    const rows = Array.isArray(data) ? data : data ? [data] : [];
+    const found = (rows[0] as RegistrationRecord | undefined) ?? null;
+    if (!found) {
+      return {
+        ok: false,
+        error:
+          'No matching pass found. Check that your full name and email/mobile match what you registered with.',
+      };
+    }
+    return { ok: true, record: found };
+  } catch (err) {
+    console.warn('[registration] Network error recovering guest pass:', err);
+    return { ok: false, error: 'Network error while looking up your pass. Please try again.' };
+  }
+}
+
 export async function verifyGuestPassExists(id: string): Promise<boolean> {
   const client = getSupabaseClient();
   if (!client || !id) return true;
@@ -613,29 +658,62 @@ export function findSuspiciousDuplicateIds(records: RegistrationRecord[]): Map<s
   return flagged;
 }
 
+function formatSeatingTitle(reg: RegistrationRecord): string | undefined {
+  if (reg.table_number == null) return undefined;
+  return reg.seat_number != null
+    ? `Table ${reg.table_number} · Seat ${reg.seat_number}`
+    : `Table ${reg.table_number}`;
+}
+
 /**
  * Merges cloud registrations into the local Participant pool without
  * duplicating existing entries or overwriting active/won/absent status.
  * Also removes stale `reg_*` entries that were deleted from Supabase
- * (or not yet verified at the door when `verifiedOnly` is true).
+ * (or not yet verified at the door when `verifiedOnly` is true), and
+ * syncs project/seating metadata (`department` / `title`) for existing guests.
  */
 export function mergeRegistrationsIntoParticipants(
   existing: Participant[],
   registrations: RegistrationRecord[],
   options?: { verifiedOnly?: boolean }
-): { merged: Participant[]; addedCount: number; removedCount: number } {
+): { merged: Participant[]; addedCount: number; removedCount: number; updatedCount: number } {
   const verifiedOnly = options?.verifiedOnly ?? false;
   const eligibleRegs = verifiedOnly
     ? registrations.filter((r) => Boolean(r.door_checked_in_at))
     : registrations;
-  const validRegIds = new Set(eligibleRegs.map((r) => `reg_${r.id}`));
+  const regById = new Map<string, RegistrationRecord>();
+  for (const r of eligibleRegs) {
+    regById.set(`reg_${r.id}`, r);
+  }
   const kept: Participant[] = [];
   let removedCount = 0;
+  let updatedCount = 0;
 
   for (const p of existing) {
-    if (p.id.startsWith('reg_') && !validRegIds.has(p.id)) {
-      removedCount += 1;
-      continue;
+    if (p.id.startsWith('reg_')) {
+      const reg = regById.get(p.id);
+      if (!reg) {
+        removedCount += 1;
+        continue;
+      }
+      const nextDept = reg.project_name?.trim() || undefined;
+      const nextTitle = formatSeatingTitle(reg);
+      if (p.department !== nextDept || p.title !== nextTitle) {
+        updatedCount += 1;
+        const patched: Participant = { ...p };
+        if (nextDept !== undefined) {
+          patched.department = nextDept;
+        } else {
+          delete patched.department;
+        }
+        if (nextTitle !== undefined) {
+          patched.title = nextTitle;
+        } else {
+          delete patched.title;
+        }
+        kept.push(patched);
+        continue;
+      }
     }
     kept.push(p);
   }
@@ -655,9 +733,13 @@ export function mergeRegistrationsIntoParticipants(
     if (byRegId.has(regId) || byName.has(nameKey)) {
       continue;
     }
+    const department = reg.project_name?.trim() || undefined;
+    const title = formatSeatingTitle(reg);
     const newParticipant: Participant = {
       id: regId,
       name: reg.full_name,
+      ...(department ? { department } : {}),
+      ...(title ? { title } : {}),
       weight: 1,
       active: true,
     };
@@ -666,9 +748,14 @@ export function mergeRegistrationsIntoParticipants(
     additions.push(newParticipant);
   }
 
-  if (additions.length === 0 && removedCount === 0) {
-    return { merged: existing, addedCount: 0, removedCount: 0 };
+  if (additions.length === 0 && removedCount === 0 && updatedCount === 0) {
+    return { merged: existing, addedCount: 0, removedCount: 0, updatedCount: 0 };
   }
 
-  return { merged: [...kept, ...additions], addedCount: additions.length, removedCount };
+  return {
+    merged: [...kept, ...additions],
+    addedCount: additions.length,
+    removedCount,
+    updatedCount,
+  };
 }
