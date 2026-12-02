@@ -8,7 +8,9 @@ import {
   Clock,
   Download,
   Lock,
+  Printer,
   Search,
+  Share2,
   Sparkles,
   Ticket,
   UserCheck,
@@ -20,14 +22,16 @@ import { PROJECT_GROUPS } from '../data/eventLanding';
 import { isSupabaseConfigured } from '../utils/supabaseClient';
 import {
   RegistrationRecord,
+  fetchProjectGroups,
   fetchRegistrationOpen,
   getGuestPassStatus,
   recoverGuestPass,
   registerAttendee,
+  subscribeToProjectGroups,
   subscribeToRegistrationStatus,
 } from '../utils/registrationService';
 import { formatQrPayload } from '../utils/gateScanner';
-import { downloadPartyPassPng } from '../utils/passImage';
+import { printPartyPass, sharePartyPassPng } from '../utils/passImage';
 import { STORAGE_KEYS, loadFromStorage, saveToStorage } from '../utils/storage';
 
 const GUEST_PASS_KEY = `${STORAGE_KEYS.settings}_guest_pass_v1`;
@@ -47,6 +51,7 @@ export const RegistrationMobileView: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [registrationOpen, setRegistrationOpen] = useState(true);
+  const [projectGroups, setProjectGroups] = useState<string[]>(() => [...PROJECT_GROUPS]);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [downloadingPng, setDownloadingPng] = useState(false);
   const doorCheckedInRef = useRef(Boolean(savedPass?.door_checked_in_at));
@@ -85,12 +90,19 @@ export const RegistrationMobileView: React.FC = () => {
     void fetchRegistrationOpen().then(({ open }) => {
       if (!cancelled) setRegistrationOpen(open);
     });
-    const unsub = subscribeToRegistrationStatus((open) => {
+    void fetchProjectGroups().then(({ projects }) => {
+      if (!cancelled) setProjectGroups(projects);
+    });
+    const unsubStatus = subscribeToRegistrationStatus((open) => {
       setRegistrationOpen(open);
+    });
+    const unsubProjects = subscribeToProjectGroups((projects) => {
+      setProjectGroups(projects);
     });
     return () => {
       cancelled = true;
-      unsub();
+      unsubStatus();
+      unsubProjects();
     };
   }, [supabaseReady]);
 
@@ -332,28 +344,52 @@ export const RegistrationMobileView: React.FC = () => {
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={downloadingPng}
-              onClick={async () => {
-                setErrorMsg(null);
-                setDownloadingPng(true);
-                try {
-                  await downloadPartyPassPng(savedPass);
-                } catch (err) {
-                  console.warn('[pass] Failed to download PNG pass:', err);
-                  setErrorMsg(
-                    'Could not auto-download the PNG on this browser. Take a screenshot of your QR pass above.'
-                  );
-                } finally {
-                  setDownloadingPng(false);
-                }
-              }}
-              className="vonotec-festive-btn w-full py-3 rounded-xl font-display font-bold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              <Download className="w-4 h-4" />
-              <span>{downloadingPng ? 'Preparing PNG...' : 'Save Pass as PNG'}</span>
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={downloadingPng}
+                onClick={async () => {
+                  setErrorMsg(null);
+                  setDownloadingPng(true);
+                  try {
+                    await sharePartyPassPng(savedPass);
+                  } catch (err) {
+                    console.warn('[pass] Failed to save/share PNG pass:', err);
+                    setErrorMsg(
+                      'Could not auto-save the PNG on this browser. Take a screenshot of your QR pass above.'
+                    );
+                  } finally {
+                    setDownloadingPng(false);
+                  }
+                }}
+                className="vonotec-festive-btn flex-1 min-w-[180px] py-3 px-4 rounded-xl font-display font-bold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {typeof navigator !== 'undefined' && typeof navigator.share === 'function' ? (
+                  <Share2 className="w-4 h-4" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                <span>{downloadingPng ? 'Preparing Pass...' : 'Save / Share Pass'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={downloadingPng}
+                onClick={async () => {
+                  setErrorMsg(null);
+                  try {
+                    await printPartyPass(savedPass);
+                  } catch (err) {
+                    setErrorMsg(
+                      err instanceof Error ? err.message : 'Could not open print preview.'
+                    );
+                  }
+                }}
+                className="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-100 flex items-center justify-center gap-1.5 cursor-pointer transition disabled:opacity-50"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Print</span>
+              </button>
+            </div>
 
             {errorMsg && (
               <p className="text-xs text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded-lg px-3 py-2">
@@ -420,7 +456,7 @@ export const RegistrationMobileView: React.FC = () => {
                 <option value="" disabled>
                   Select your project...
                 </option>
-                {PROJECT_GROUPS.map((proj) => (
+                {projectGroups.map((proj) => (
                   <option key={proj} value={proj}>
                     {proj}
                   </option>

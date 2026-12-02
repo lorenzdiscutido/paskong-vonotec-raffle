@@ -6,6 +6,7 @@ import {
   CameraOff,
   CheckCircle2,
   ExternalLink,
+  Flashlight,
   LogOut,
   RefreshCw,
   Search,
@@ -38,6 +39,10 @@ interface GateScannerViewProps {
 export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = false }) => {
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameras, setCameras] = useState<Array<{ id: string; label: string }>>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState<string>('');
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
   const [lastResult, setLastResult] = useState<GateCheckInResult | null>(null);
   const [stats, setStats] = useState({ verified: 0, duplicates: 0 });
   const [queueCount, setQueueCount] = useState(() => getGateQueueCount());
@@ -168,6 +173,8 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
     const instance = scannerRef.current;
     scannerRef.current = null;
     setCameraActive(false);
+    setTorchSupported(false);
+    setTorchOn(false);
     if (instance) {
       try {
         await instance.stop();
@@ -182,41 +189,87 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
     }
   }, []);
 
-  const startCamera = useCallback(async () => {
-    setCameraError(null);
-    if (scannerRef.current) {
-      await stopCamera();
-    }
-    try {
-      const qr = new Html5Qrcode(SCANNER_REGION_ID);
-      scannerRef.current = qr;
-      await qr.start(
-        { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 240, height: 240 } },
-        (decodedText) => {
-          void processScan(decodedText);
-        },
-        () => {
-          // Ignore per-frame decode misses
-        }
-      );
-      if (!mountedRef.current) {
+  const startCamera = useCallback(
+    async (explicitCameraId?: string) => {
+      setCameraError(null);
+      if (scannerRef.current) {
         await stopCamera();
-        return;
       }
-      setCameraActive(true);
+      try {
+        let activeList = cameras;
+        if (activeList.length === 0) {
+          try {
+            const devices = await Html5Qrcode.getCameras();
+            if (mountedRef.current && devices.length > 0) {
+              activeList = devices.map((d, idx) => ({
+                id: d.id,
+                label: d.label?.trim() || `Camera ${idx + 1}`,
+              }));
+              setCameras(activeList);
+            }
+          } catch (camErr) {
+            console.warn('[gateScanner] Could not enumerate cameras:', camErr);
+          }
+        }
+
+        const chosenId = explicitCameraId || selectedCameraId;
+        const cameraConfig: string | MediaTrackConstraints = chosenId
+          ? chosenId
+          : { facingMode: 'environment' };
+
+        const qr = new Html5Qrcode(SCANNER_REGION_ID);
+        scannerRef.current = qr;
+        await qr.start(
+          cameraConfig,
+          { fps: 10, qrbox: { width: 240, height: 240 } },
+          (decodedText) => {
+            void processScan(decodedText);
+          },
+          () => {
+            // Ignore per-frame decode misses
+          }
+        );
+        if (!mountedRef.current) {
+          await stopCamera();
+          return;
+        }
+        setCameraActive(true);
+        try {
+          const caps = qr.getRunningTrackCameraCapabilities();
+          const torch = caps.torchFeature();
+          setTorchSupported(torch.isSupported());
+          setTorchOn(Boolean(torch.value()));
+        } catch (torchErr) {
+          console.warn('[gateScanner] Torch capability check unavailable:', torchErr);
+          setTorchSupported(false);
+        }
+      } catch (err) {
+        scannerRef.current = null;
+        setCameraActive(false);
+        const msg =
+          err instanceof Error
+            ? err.message
+            : typeof err === 'string' && err.trim()
+            ? err
+            : 'Could not access camera. Check browser camera permissions or use manual lookup below.';
+        setCameraError(msg);
+      }
+    },
+    [cameras, selectedCameraId, processScan, stopCamera]
+  );
+
+  const handleToggleTorch = useCallback(async () => {
+    const instance = scannerRef.current;
+    if (!instance || !cameraActive || !torchSupported) return;
+    const next = !torchOn;
+    try {
+      await instance.getRunningTrackCameraCapabilities().torchFeature().apply(next);
+      setTorchOn(next);
     } catch (err) {
-      scannerRef.current = null;
-      setCameraActive(false);
-      const msg =
-        err instanceof Error
-          ? err.message
-          : typeof err === 'string' && err.trim()
-          ? err
-          : 'Could not access camera. Check browser camera permissions or use manual lookup below.';
-      setCameraError(msg);
+      console.warn('[gateScanner] Failed to toggle flashlight:', err);
+      setCameraError('Could not toggle flashlight on this camera.');
     }
-  }, [processScan, stopCamera]);
+  }, [cameraActive, torchSupported, torchOn]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -338,24 +391,71 @@ export const GateScannerView: React.FC<GateScannerViewProps> = ({ embedded = fal
                 Session: <strong className="text-emerald-300">{stats.verified} Verified</strong> ·{' '}
                 <strong className="text-amber-300">{stats.duplicates} Duplicates</strong>
               </div>
-              {cameraActive ? (
-                <button
-                  type="button"
-                  onClick={() => void stopCamera()}
-                  className="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <CameraOff className="w-4 h-4" /> Stop Camera
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void startCamera()}
-                  className="vonotec-festive-btn px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Camera className="w-4 h-4" /> Start Camera
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {cameraActive && torchSupported && (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleTorch()}
+                    title="Toggle Flashlight"
+                    className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                      torchOn
+                        ? 'bg-amber-400 text-slate-950 border-amber-300'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-600'
+                    }`}
+                  >
+                    <Flashlight className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{torchOn ? 'Light On' : 'Flashlight'}</span>
+                  </button>
+                )}
+                {cameraActive ? (
+                  <button
+                    type="button"
+                    onClick={() => void stopCamera()}
+                    className="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CameraOff className="w-4 h-4" /> Stop Camera
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void startCamera()}
+                    className="vonotec-festive-btn px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4" /> Start Camera
+                  </button>
+                )}
+              </div>
             </div>
+
+            {cameras.length > 1 && (
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="scanner-camera-select"
+                  className="text-[11px] font-bold uppercase tracking-wider text-slate-400 shrink-0"
+                >
+                  Lens
+                </label>
+                <select
+                  id="scanner-camera-select"
+                  value={selectedCameraId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSelectedCameraId(nextId);
+                    if (cameraActive) {
+                      void startCamera(nextId);
+                    }
+                  }}
+                  className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-amber-400"
+                >
+                  <option value="">Auto (Rear Camera)</option>
+                  {cameras.map((cam) => (
+                    <option key={cam.id} value={cam.id}>
+                      {cam.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="rounded-xl overflow-hidden bg-slate-950 border border-slate-800 min-h-[260px] flex items-center justify-center relative">
               <div id={SCANNER_REGION_ID} className="w-full" />

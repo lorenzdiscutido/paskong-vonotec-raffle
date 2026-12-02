@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createClient } from '@supabase/supabase-js';
 import * as supabaseClientModule from '../supabaseClient';
+import { PROJECT_GROUPS } from '../../data/eventLanding';
 import { Participant } from '../../types/raffle';
 import {
   RegistrationRecord,
   exportRegistrationsCsv,
+  fetchProjectGroups,
   findSuspiciousDuplicateIds,
   isValidEmail,
   isValidMobileNumber,
@@ -12,7 +14,9 @@ import {
   normalizeEmail,
   normalizeNameKey,
   normalizePhoneDigits,
+  normalizeProjectGroups,
   recoverGuestPass,
+  saveProjectGroups,
 } from '../registrationService';
 
 afterEach(() => {
@@ -343,5 +347,21 @@ describe('registrationService', () => {
     const missing = await recoverGuestPass('Nobody', '09170000000');
     expect(missing.ok).toBe(false);
     expect(missing.error).toContain('No matching pass found');
+  });
+
+  it('normalizes project groups and saves/fetches custom lists with fallback', async () => {
+    expect(normalizeProjectGroups(null)).toEqual([...PROJECT_GROUPS]);
+    expect(normalizeProjectGroups(['  BGC  Tower ', 'bgc tower', '', 'Makati HQ'])).toEqual([
+      'BGC Tower',
+      'Makati HQ',
+    ]);
+
+    vi.spyOn(supabaseClientModule, 'getSupabaseClient').mockReturnValue(null);
+    const fallback = await fetchProjectGroups();
+    expect(fallback.projects).toEqual([...PROJECT_GROUPS]);
+
+    const offlineSave = await saveProjectGroups(['  Team A  ', 'team a', 'Team B']);
+    expect(offlineSave.ok).toBe(false);
+    expect(offlineSave.projects).toEqual(['Team A', 'Team B']);
   });
 });

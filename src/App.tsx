@@ -19,6 +19,7 @@ import { wishSound } from './utils/soundEngine';
 import { STORAGE_KEYS, loadFromStorage, saveToStorage } from './utils/storage';
 import { SyncMessage, createWishSyncChannel } from './utils/syncChannel';
 import { ClimbDurationInput } from './components/ClimbDurationInput';
+import { WinnerCountInput } from './components/WinnerCountInput';
 import { RegistrationMobileView } from './components/RegistrationMobileView';
 import { isSupabaseConfigured } from './utils/supabaseClient';
 import {
@@ -915,15 +916,11 @@ function MainStageApp({
                     {num} Winner{num > 1 ? 's' : ''}
                   </button>
                 ))}
-                <input
-                  type="number"
-                  aria-label="Custom winners count"
+                <WinnerCountInput
+                  value={winnerCount}
                   min={1}
                   max={100}
-                  value={winnerCount}
-                  onChange={(e) =>
-                    setWinnerCount(Math.max(1, Math.min(100, Number(e.target.value) || 1)))
-                  }
+                  onChange={setWinnerCount}
                   className="w-16 px-2.5 py-1.5 rounded-full bg-slate-950 border border-slate-600 text-xs text-center text-amber-200 font-bold focus:outline-none focus:border-amber-400"
                 />
               </div>

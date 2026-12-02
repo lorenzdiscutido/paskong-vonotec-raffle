@@ -7,12 +7,14 @@ import {
   QrCode,
   Radio,
   Users,
+  Volume2,
 } from 'lucide-react';
 import { RegistrationKioskView } from './RegistrationKioskView';
 import { GateScannerView } from './GateScannerView';
 import { HostControllerView } from './HostControllerView';
 import { isSupabaseConfigured } from '../utils/supabaseClient';
 import { signOutAdmin } from '../utils/registrationService';
+import { wishSound } from '../utils/soundEngine';
 
 type AdminTab = 'stage' | 'attendees' | 'scanner' | 'remote';
 
@@ -69,6 +71,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ renderStage }) => {
 
         {/* External Shortcuts & Sign Out */}
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            title="Test Stage Audio"
+            onClick={() => wishSound.playCountdownTick(true)}
+            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-amber-200 inline-flex items-center gap-1 cursor-pointer transition"
+          >
+            <Volume2 className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Test Audio</span>
+          </button>
           <a
             href="?view=projector"
             target="_blank"

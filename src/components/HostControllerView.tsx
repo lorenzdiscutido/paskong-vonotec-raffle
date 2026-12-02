@@ -20,6 +20,7 @@ import { SyncMessage, SyncStateSnapshot, createWishSyncChannel } from '../utils/
 import { wishSound } from '../utils/soundEngine';
 import { ManageModal } from './ManageModal';
 import { ClimbDurationInput } from './ClimbDurationInput';
+import { WinnerCountInput } from './WinnerCountInput';
 import { isSupabaseConfigured } from '../utils/supabaseClient';
 import {
   fetchRegistrations,
@@ -390,13 +391,11 @@ export const HostControllerView: React.FC<HostControllerViewProps> = ({ embedded
                 {num} Winner{num > 1 ? 's' : ''}
               </button>
             ))}
-            <input
-              type="number"
-              aria-label="Custom winners count"
+            <WinnerCountInput
+              value={winnerCount}
               min={1}
               max={100}
-              value={winnerCount}
-              onChange={(e) => setWinnerCount(Math.max(1, Math.min(100, Number(e.target.value) || 1)))}
+              onChange={setWinnerCount}
               className="w-16 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs text-amber-200 font-bold"
             />
           </div>

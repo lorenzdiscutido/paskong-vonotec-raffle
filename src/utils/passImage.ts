@@ -41,10 +41,9 @@ function drawRoundedRect(
 }
 
 /**
- * Renders the guest's Official Christmas Party Pass with QR code to a crisp PNG
- * and triggers a browser download so they can show it offline at the venue door.
+ * Renders the guest's Official Christmas Party Pass with QR code onto an offscreen canvas.
  */
-export async function downloadPartyPassPng(pass: RegistrationRecord): Promise<void> {
+async function renderPartyPassCanvas(pass: RegistrationRecord): Promise<HTMLCanvasElement | null> {
   const scale = 2;
   const W = 540;
   const H = 840;
@@ -53,7 +52,7 @@ export async function downloadPartyPassPng(pass: RegistrationRecord): Promise<vo
   canvas.width = W * scale;
   canvas.height = H * scale;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) return null;
   ctx.scale(scale, scale);
 
   // Outer festive dark navy backdrop
@@ -205,16 +204,29 @@ export async function downloadPartyPassPng(pass: RegistrationRecord): Promise<vo
   ctx.font = '11px monospace';
   ctx.fillText(qrPayload, W / 2, qrBoxY + qrBoxSize + 60);
 
-  const link = document.createElement('a');
+  return canvas;
+}
+
+function makePassFilename(pass: RegistrationRecord): string {
   const safeSlug = pass.full_name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
-  link.download = `paskong-vonotec-pass-${safeSlug || 'guest'}.png`;
+  return `paskong-vonotec-pass-${safeSlug || 'guest'}.png`;
+}
 
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob((b) => resolve(b), 'image/png')
-  );
+function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  return new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
+}
+
+export async function downloadPartyPassPng(pass: RegistrationRecord): Promise<void> {
+  const canvas = await renderPartyPassCanvas(pass);
+  if (!canvas) return;
+
+  const link = document.createElement('a');
+  link.download = makePassFilename(pass);
+
+  const blob = await canvasToPngBlob(canvas);
   if (blob) {
     const objectUrl = URL.createObjectURL(blob);
     link.href = objectUrl;
@@ -229,4 +241,73 @@ export async function downloadPartyPassPng(pass: RegistrationRecord): Promise<vo
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+}
+
+export async function sharePartyPassPng(
+  pass: RegistrationRecord
+): Promise<'shared' | 'downloaded'> {
+  const canvas = await renderPartyPassCanvas(pass);
+  if (!canvas) return 'downloaded';
+
+  const filename = makePassFilename(pass);
+  const blob = await canvasToPngBlob(canvas);
+
+  if (
+    blob &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function'
+  ) {
+    const file = new File([blob], filename, { type: 'image/png' });
+    if (navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({
+          title: 'Paskong Vonotec 2026 Pass',
+          text: `${pass.full_name} — Official Christmas Party Pass`,
+          files: [file],
+        });
+        return 'shared';
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return 'shared';
+        }
+        console.warn('[pass] Web Share failed, falling back to PNG download:', err);
+      }
+    }
+  }
+
+  await downloadPartyPassPng(pass);
+  return 'downloaded';
+}
+
+export async function printPartyPass(pass: RegistrationRecord): Promise<void> {
+  const canvas = await renderPartyPassCanvas(pass);
+  if (!canvas) return;
+  const dataUrl = canvas.toDataURL('image/png');
+
+  const popup = window.open('', '_blank', 'width=640,height=920');
+  if (!popup) {
+    throw new Error('Pop-up blocked. Please allow pop-ups to print the party pass.');
+  }
+
+  const doc = popup.document;
+  doc.open();
+  doc.write(
+    `<!doctype html><html><head><title>Paskong Vonotec Pass</title><style>
+      @page { margin: 8mm; }
+      body { margin: 0; display: flex; align-items: center; justify-content: center; min-height: 100vh; background: #fff; }
+      img { max-width: 100%; max-height: 96vh; height: auto; display: block; border-radius: 12px; }
+    </style></head><body><img src="${dataUrl}" alt="Party Pass" /></body></html>`
+  );
+  doc.close();
+  const img = doc.querySelector('img');
+  const triggerPrint = () => {
+    popup.focus();
+    popup.print();
+  };
+  if (img && !img.complete) {
+    img.onload = triggerPrint;
+  } else {
+    window.setTimeout(triggerPrint, 120);
+  }
 }

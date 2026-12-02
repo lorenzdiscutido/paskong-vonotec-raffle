@@ -1,3 +1,4 @@
+import { PROJECT_GROUPS } from '../data/eventLanding';
 import { Participant } from '../types/raffle';
 import { getSupabaseClient } from './supabaseClient';
 
@@ -551,6 +552,93 @@ export function subscribeToRegistrationStatus(onChange: (open: boolean) => void)
         const nextRow = payload.new as { registration_open?: unknown } | null;
         if (nextRow && typeof nextRow.registration_open === 'boolean') {
           onChange(nextRow.registration_open);
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    void client.removeChannel(channel);
+  };
+}
+
+export function normalizeProjectGroups(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [...PROJECT_GROUPS];
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim().replace(/\s+/g, ' ');
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(trimmed);
+  }
+  return cleaned.length > 0 ? cleaned : [...PROJECT_GROUPS];
+}
+
+export async function fetchProjectGroups(): Promise<{ projects: string[]; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { projects: [...PROJECT_GROUPS] };
+  }
+
+  try {
+    const { data, error } = await client
+      .from('app_settings')
+      .select('project_groups')
+      .eq('key', 'event')
+      .maybeSingle();
+
+    if (error) {
+      return { projects: [...PROJECT_GROUPS], error: error.message };
+    }
+    const row = data as { project_groups?: unknown } | null;
+    return { projects: normalizeProjectGroups(row?.project_groups) };
+  } catch (err) {
+    console.warn('[registration] Failed to fetch project groups:', err);
+    return { projects: [...PROJECT_GROUPS] };
+  }
+}
+
+export async function saveProjectGroups(
+  projects: string[]
+): Promise<{ ok: boolean; projects: string[]; error?: string }> {
+  const cleaned = normalizeProjectGroups(projects);
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, projects: cleaned, error: 'Supabase is not configured yet.' };
+  }
+
+  const { error } = await client.from('app_settings').upsert(
+    {
+      key: 'event',
+      project_groups: cleaned,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'key' }
+  );
+
+  if (error) {
+    return { ok: false, projects: cleaned, error: error.message };
+  }
+  return { ok: true, projects: cleaned };
+}
+
+export function subscribeToProjectGroups(onChange: (projects: string[]) => void): () => void {
+  const client = getSupabaseClient();
+  if (!client) return () => {};
+
+  const channel = client
+    .channel(`app_settings_projects_${++realtimeChannelSeq}`)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'app_settings', filter: 'key=eq.event' },
+      (payload) => {
+        const nextRow = payload.new as { project_groups?: unknown } | null;
+        if (nextRow && 'project_groups' in nextRow) {
+          onChange(normalizeProjectGroups(nextRow.project_groups));
         }
       }
     )
