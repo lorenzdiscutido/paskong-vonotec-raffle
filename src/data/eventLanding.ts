@@ -47,10 +47,10 @@ export const EVENT_LANDING_CONFIG: EventLandingConfig = {
   eventTitleAccent: '2026',
   shortDescription:
     'Welcome to Vonotec’s annual Christmas celebration — register below to confirm your attendance and claim your official digital party pass.',
-  dateLabel: 'December 18, 2026',
-  dayOfWeek: 'Friday',
-  startTime: '6:00 PM',
-  venue: 'Grand Ballroom · Venue TBA',
+  dateLabel: 'December 8, 2026',
+  dayOfWeek: 'Tuesday',
+  startTime: '4:00 PM',
+  venue: 'The Manansala, Rockwell',
   dressCode: 'Smart Festive · Red, Gold, or Navy',
   signInButtonLabel: 'Register',
   signInInstruction:
