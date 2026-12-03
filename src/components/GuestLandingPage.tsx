@@ -123,34 +123,46 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
           {/* Primary Sign-In CTA + Instruction */}
           <div className="pt-2 space-y-3.5">
             <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                disabled={isClosedForNewGuests}
-                onClick={onProceedToForm}
-                className={
-                  isClosedForNewGuests
-                    ? 'bg-slate-800/80 text-slate-400 border border-slate-700 px-7 py-3 rounded-full font-semibold text-sm inline-flex items-center gap-2.5 cursor-not-allowed'
-                    : 'vonotec-festive-btn px-7 py-3 rounded-full font-display font-bold text-sm inline-flex items-center gap-2.5 cursor-pointer'
-                }
-              >
-                {isClosedForNewGuests ? (
-                  <>
-                    <Lock className="w-4 h-4 text-slate-400" />
-                    <span>Registration Closed</span>
-                  </>
-                ) : (
-                  <>
-                    <UserPlus className="w-4 h-4 text-amber-200" />
-                    <span>{hasSavedPass ? 'View My Party Pass' : cfg.signInButtonLabel}</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
-              </button>
+              {isClosedForNewGuests && onFindMyPass ? (
+                <button
+                  type="button"
+                  onClick={onFindMyPass}
+                  className="vonotec-festive-btn px-7 py-3 rounded-full font-display font-bold text-sm inline-flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Search className="w-4 h-4 text-amber-200" />
+                  <span>Already Registered? Find My Pass</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isClosedForNewGuests}
+                  onClick={onProceedToForm}
+                  className={
+                    isClosedForNewGuests
+                      ? 'bg-slate-800/80 text-slate-400 border border-slate-700 px-7 py-3 rounded-full font-semibold text-sm inline-flex items-center gap-2.5 cursor-not-allowed'
+                      : 'vonotec-festive-btn px-7 py-3 rounded-full font-display font-bold text-sm inline-flex items-center gap-2.5 cursor-pointer'
+                  }
+                >
+                  {isClosedForNewGuests ? (
+                    <>
+                      <Lock className="w-4 h-4 text-slate-400" />
+                      <span>Registration Closed</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-4 h-4 text-amber-200" />
+                      <span>{hasSavedPass ? 'View My Party Pass' : cfg.signInButtonLabel}</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              )}
 
               {!registrationOpen && !hasSavedPass && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-200 bg-amber-950/75 border border-amber-400/40 px-3 py-1.5 rounded-full backdrop-blur-md">
                   <Lock className="w-3.5 h-3.5 text-amber-300" />
-                  Paused by Event Host
+                  New Registration Paused
                 </span>
               )}
 
@@ -162,7 +174,7 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
               )}
             </div>
 
-            {!hasSavedPass && onFindMyPass && (
+            {!hasSavedPass && !isClosedForNewGuests && onFindMyPass && (
               <div>
                 <button
                   type="button"
@@ -177,7 +189,7 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
 
             <p className="text-xs text-slate-300/85 leading-relaxed max-w-md">
               {isClosedForNewGuests
-                ? 'Public check-in is currently paused by the event host. Guests with an existing pass or needing assistance may visit the Usher Desk.'
+                ? 'Pre-registered guests: tap Find My Pass above to claim your QR pass. New self-registrations are paused — visit the Usher Desk if you are not on the list.'
                 : cfg.signInInstruction}
             </p>
           </div>
