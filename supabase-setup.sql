@@ -642,7 +642,8 @@ begin
     return;
   end if;
 
-  -- 2. Fallback: token-subset match within the same project (handles middle names like "Rhianne Joie Delmo" vs "Rhianne Delmo")
+  -- 2. Fallback: token-subset or nickname-prefix match within the same project
+  --    (handles middle names like "Rhianne Joie Delmo" <-> "Rhianne Delmo" and nicknames like "Marj Beloy" <-> "Marjorie Beloy")
   v_input_tokens := array_remove(string_to_array(v_name, ' '), '');
   if coalesce(array_length(v_input_tokens, 1), 0) = 0 then
     return;
@@ -655,6 +656,25 @@ begin
     and (
       string_to_array(lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))), ' ') <@ v_input_tokens
       or v_input_tokens <@ string_to_array(lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))), ' ')
+      or (
+        array_length(v_input_tokens, 1) >= 2
+        and exists (
+          select 1
+          from unnest(string_to_array(lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))), ' ')) as db_tok
+          where length(db_tok) >= 3 and db_tok = any(v_input_tokens)
+        )
+        and not exists (
+          select 1
+          from unnest(string_to_array(lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))), ' ')) as db_tok
+          where not exists (
+            select 1
+            from unnest(v_input_tokens) as in_tok
+            where db_tok = in_tok
+               or (length(db_tok) >= 3 and in_tok like db_tok || '%')
+               or (length(in_tok) >= 3 and db_tok like in_tok || '%')
+          )
+        )
+      )
     );
 
   -- Require >= 2 tokens or a unique single match in that project
@@ -676,6 +696,25 @@ begin
       and (
         string_to_array(lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))), ' ') <@ v_input_tokens
         or v_input_tokens <@ string_to_array(lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))), ' ')
+        or (
+          array_length(v_input_tokens, 1) >= 2
+          and exists (
+            select 1
+            from unnest(string_to_array(lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))), ' ')) as db_tok
+            where length(db_tok) >= 3 and db_tok = any(v_input_tokens)
+          )
+          and not exists (
+            select 1
+            from unnest(string_to_array(lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))), ' ')) as db_tok
+            where not exists (
+              select 1
+              from unnest(v_input_tokens) as in_tok
+              where db_tok = in_tok
+                 or (length(db_tok) >= 3 and in_tok like db_tok || '%')
+                 or (length(in_tok) >= 3 and db_tok like in_tok || '%')
+            )
+          )
+        )
       )
     order by abs(
       coalesce(array_length(string_to_array(lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))), ' '), 1), 0)
