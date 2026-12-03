@@ -31,6 +31,7 @@ create table if not exists public.app_settings (
   registration_open boolean not null default true,
   project_groups jsonb,
   event_config jsonb,
+  max_tables integer not null default 15,
   updated_at timestamptz not null default now()
 );
 
@@ -39,6 +40,9 @@ alter table public.app_settings
 
 alter table public.app_settings
   add column if not exists event_config jsonb;
+
+alter table public.app_settings
+  add column if not exists max_tables integer not null default 15;
 
 insert into public.app_settings (key, registration_open)
 values ('event', true)
@@ -161,11 +165,16 @@ set search_path = public
 as $$
 declare
   v_project text := coalesce(nullif(trim(p_project), ''), 'Other / Walk-in');
-  v_max_tables integer := 15;
+  v_max_tables integer;
   v_table integer;
   v_seat integer;
 begin
   perform pg_advisory_xact_lock(hashtext('vonotec_seating'));
+
+  select coalesce(
+    (select greatest(1, least(200, s.max_tables)) from public.app_settings s where s.key = 'event'),
+    15
+  ) into v_max_tables;
 
   -- 1. Find earliest table (1..15) with this project that has fewer than 10 total guests
   select r.table_number

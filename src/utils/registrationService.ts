@@ -835,13 +835,20 @@ export interface AppSettingsUpdate {
   registrationOpen?: boolean;
   projectGroups?: string[];
   eventConfig?: EventLandingConfig;
+  maxTables?: number;
 }
 
 export interface AppSettingsSnapshot {
   registrationOpen: boolean;
   projectGroups: string[];
   eventConfig: EventLandingConfig;
+  maxTables: number;
   error?: string;
+}
+
+export function normalizeMaxTables(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 15;
+  return Math.max(1, Math.min(200, Math.round(raw)));
 }
 
 interface AppSettingsHub {
@@ -863,6 +870,9 @@ function parseAppSettingsRow(row: Record<string, unknown> | null): AppSettingsUp
   if ('event_config' in row) {
     update.eventConfig = normalizeEventLandingConfig(row.event_config);
   }
+  if (typeof row.max_tables === 'number') {
+    update.maxTables = normalizeMaxTables(row.max_tables);
+  }
   return update;
 }
 
@@ -873,13 +883,14 @@ export async function fetchAppSettingsSnapshot(): Promise<AppSettingsSnapshot> {
       registrationOpen: true,
       projectGroups: [...PROJECT_GROUPS],
       eventConfig: normalizeEventLandingConfig(null),
+      maxTables: 15,
     };
   }
 
   try {
     const { data, error } = await client
       .from('app_settings')
-      .select('registration_open, project_groups, event_config')
+      .select('registration_open, project_groups, event_config, max_tables')
       .eq('key', 'event')
       .maybeSingle();
 
@@ -888,6 +899,7 @@ export async function fetchAppSettingsSnapshot(): Promise<AppSettingsSnapshot> {
         registrationOpen: true,
         projectGroups: [...PROJECT_GROUPS],
         eventConfig: normalizeEventLandingConfig(null),
+        maxTables: 15,
         error: error.message,
       };
     }
@@ -898,6 +910,7 @@ export async function fetchAppSettingsSnapshot(): Promise<AppSettingsSnapshot> {
         row && typeof row.registration_open === 'boolean' ? row.registration_open : true,
       projectGroups: normalizeProjectGroups(row?.project_groups),
       eventConfig: normalizeEventLandingConfig(row?.event_config),
+      maxTables: normalizeMaxTables(row?.max_tables),
     };
   } catch (err) {
     console.warn('[registration] Failed to fetch app settings snapshot:', err);
@@ -905,8 +918,33 @@ export async function fetchAppSettingsSnapshot(): Promise<AppSettingsSnapshot> {
       registrationOpen: true,
       projectGroups: [...PROJECT_GROUPS],
       eventConfig: normalizeEventLandingConfig(null),
+      maxTables: 15,
     };
   }
+}
+
+export async function saveMaxTables(
+  maxTables: number
+): Promise<{ ok: boolean; maxTables: number; error?: string }> {
+  const clamped = normalizeMaxTables(maxTables);
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, maxTables: clamped, error: 'Supabase is not configured yet.' };
+  }
+
+  const { error } = await client.from('app_settings').upsert(
+    {
+      key: 'event',
+      max_tables: clamped,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'key' }
+  );
+
+  if (error) {
+    return { ok: false, maxTables: clamped, error: error.message };
+  }
+  return { ok: true, maxTables: clamped };
 }
 
 export function subscribeToAppSettings(

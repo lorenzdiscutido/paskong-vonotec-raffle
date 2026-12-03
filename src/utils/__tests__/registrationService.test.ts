@@ -15,11 +15,13 @@ import {
   mergeRegistrationsIntoParticipants,
   normalizeEmail,
   normalizeEventLandingConfig,
+  normalizeMaxTables,
   normalizeNameKey,
   normalizePhoneDigits,
   normalizeProjectGroups,
   recoverGuestPass,
   saveEventLandingConfig,
+  saveMaxTables,
   saveProjectGroups,
   subscribeToEventLandingConfig,
   subscribeToProjectGroups,
@@ -541,5 +543,11 @@ describe('registrationService', () => {
         door_checked_in_at: null,
       })
     );
+
+    expect(normalizeMaxTables(undefined)).toBe(15);
+    expect(normalizeMaxTables(18)).toBe(18);
+    expect(normalizeMaxTables(999)).toBe(200);
+    const savedTables = await saveMaxTables(16);
+    expect(savedTables).toEqual({ ok: true, maxTables: 16 });
   });
 });

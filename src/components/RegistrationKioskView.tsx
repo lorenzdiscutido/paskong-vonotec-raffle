@@ -14,6 +14,7 @@ import {
   Pencil,
   PlayCircle,
   Printer,
+  Plus,
   Search,
   Smartphone,
   Tablet,
@@ -52,6 +53,7 @@ import {
   findSuspiciousDuplicateIds,
   moveOrSwapGuestSeat,
   registerAttendee,
+  saveMaxTables,
   saveProjectGroups,
   setRegistrationOpen as updateRegistrationOpen,
   signOutAdmin,
@@ -96,6 +98,8 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
   const [importingRoster, setImportingRoster] = useState(false);
   const [packingSeating, setPackingSeating] = useState(false);
   const [clearingRoster, setClearingRoster] = useState(false);
+  const [maxTables, setMaxTables] = useState(DEFAULT_MAX_TABLES);
+  const [savingMaxTables, setSavingMaxTables] = useState(false);
 
   const issuedPass = useMemo(() => {
     if (!issuedPassId) return null;
@@ -164,6 +168,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
       setRegistrationOpen(snap.registrationOpen);
       setProjectGroups(snap.projectGroups);
       setEventConfig(snap.eventConfig);
+      setMaxTables(snap.maxTables);
     });
     const unsubRegs = subscribeToRegistrations(() => {
       void refreshList();
@@ -177,6 +182,9 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
       }
       if (update.eventConfig) {
         setEventConfig(update.eventConfig);
+      }
+      if (typeof update.maxTables === 'number') {
+        setMaxTables(update.maxTables);
       }
     });
     return () => {
@@ -359,10 +367,28 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
     setEditingSeatingId(null);
   };
 
+  const handleUpdateMaxTables = async (nextCount: number) => {
+    if (!supabaseReady || savingMaxTables) return;
+    const clamped = Math.max(1, Math.min(MAX_TABLE_NUMBER, Math.round(nextCount)));
+    setSavingMaxTables(true);
+    setLoadError(null);
+    const res = await saveMaxTables(clamped);
+    setSavingMaxTables(false);
+    if (!res.ok) {
+      setLoadError(res.error ?? 'Failed to update table count.');
+      return;
+    }
+    setMaxTables(res.maxTables);
+    setFormFeedback({
+      type: 'success',
+      text: `Venue table limit updated to ${res.maxTables} tables (${res.maxTables * DEFAULT_SEATS_PER_TABLE} seats).`,
+    });
+  };
+
   const handlePackIntoTables = async () => {
     if (!supabaseReady || packingSeating || records.length === 0) return;
     setLoadError(null);
-    const plan = packGuestsIntoTables(records, { maxTables: DEFAULT_MAX_TABLES });
+    const plan = packGuestsIntoTables(records, { maxTables });
     if (plan.updates.length === 0) {
       setFormFeedback({
         type: 'success',
@@ -372,7 +398,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
     }
     const overflowNote =
       plan.overflowCount > 0
-        ? `\n\nNote: ${plan.overflowCount} guest(s) exceed ${DEFAULT_MAX_TABLES * DEFAULT_SEATS_PER_TABLE} total seats and will be left unassigned.`
+        ? `\n\nNote: ${plan.overflowCount} guest(s) exceed ${maxTables * DEFAULT_SEATS_PER_TABLE} total seats and will be left unassigned.`
         : '';
     const confirmed = window.confirm(
       `Re-pack ${plan.seatedCount} guests into ${plan.tablesUsed} / ${plan.maxTables} tables?\n\n` +
@@ -897,11 +923,11 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
                   type="button"
                   disabled={packingSeating}
                   onClick={() => void handlePackIntoTables()}
-                  title={`Keep ≥10-member projects on dedicated tables and pack <10 projects together into ${DEFAULT_MAX_TABLES} tables`}
+                  title={`Keep ≥10-member projects on dedicated tables and pack <10 projects together into ${maxTables} tables`}
                   className="px-2.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-45 border border-sky-400/40 text-[11px] font-semibold text-sky-200 inline-flex items-center gap-1.5 cursor-pointer transition"
                 >
                   <Layers className="w-3.5 h-3.5" />
-                  <span>{packingSeating ? 'Packing...' : `Pack into ${DEFAULT_MAX_TABLES} Tables`}</span>
+                  <span>{packingSeating ? 'Packing...' : `Pack into ${maxTables} Tables`}</span>
                 </button>
               )}
               <button
@@ -947,14 +973,26 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
             <div className="flex flex-wrap items-center gap-1.5 pb-3 mb-3 border-b border-slate-800/80">
               <span
                 className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                  tableSummaries.some((t) => t.table > DEFAULT_MAX_TABLES) ||
-                  tableSummaries.length > DEFAULT_MAX_TABLES
+                  tableSummaries.some((t) => t.table > maxTables) ||
+                  tableSummaries.length > maxTables
                     ? 'bg-rose-950/70 text-rose-200 border-rose-500/50'
                     : 'bg-emerald-950/50 text-emerald-200 border-emerald-500/40'
                 }`}
               >
-                {tableSummaries.length} / {DEFAULT_MAX_TABLES} Tables Used
+                {tableSummaries.length} / {maxTables} Tables Used
               </span>
+              {supabaseReady && (
+                <button
+                  type="button"
+                  disabled={savingMaxTables || maxTables >= MAX_TABLE_NUMBER}
+                  onClick={() => void handleUpdateMaxTables(maxTables + 1)}
+                  title="Add an extra table for unexpected walk-ins"
+                  className="px-2.5 py-1 rounded-full text-[11px] font-semibold border border-emerald-400/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-45"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Add Table</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setTableFilter(null)}
