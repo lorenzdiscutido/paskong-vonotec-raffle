@@ -111,7 +111,7 @@ export function buildSeatingMap(
           ? null
           : distinctProjects.length === 1
             ? distinctProjects[0]
-            : 'Mixed Projects',
+            : `Mixed (${distinctProjects.join(', ')})`,
       isMixedProject: distinctProjects.length > 1,
       capacity,
       occupiedCount: guests.length,

@@ -58,7 +58,7 @@ describe('seatingMap', () => {
 
     expect(snapshot.tables[1]).toMatchObject({
       tableNumber: 2,
-      projectName: 'Mixed Projects',
+      projectName: 'Mixed (Project Beta, Project Gamma)',
       isMixedProject: true,
       occupiedCount: 2,
       verifiedCount: 1,
