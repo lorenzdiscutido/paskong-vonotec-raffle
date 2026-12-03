@@ -324,8 +324,8 @@ begin
     return;
   end if;
 
-  if p_target_table is null or p_target_table < 1 or p_target_seat is null or p_target_seat < 1 or p_target_seat > 10 then
-    raise exception 'Table must be >= 1 and Seat must be between 1 and 10.' using errcode = '22023';
+  if p_target_table is null or p_target_table < 1 or p_target_seat is null or p_target_seat < 1 or p_target_seat > 20 then
+    raise exception 'Table must be >= 1 and Seat must be between 1 and 20.' using errcode = '22023';
   end if;
 
   if v_moving.table_number = p_target_table and v_moving.seat_number = p_target_seat then

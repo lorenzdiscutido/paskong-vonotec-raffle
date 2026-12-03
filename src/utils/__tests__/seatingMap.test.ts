@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RegistrationRecord } from '../registrationService';
 import {
+  MAX_MANUAL_SEAT_NUMBER,
   buildSeatingMap,
   findNextOpenSeat,
   packGuestsIntoTables,
@@ -182,5 +183,29 @@ describe('seatingMap', () => {
     expect(betaTables.size).toBe(1);
     expect(gammaTables.size).toBe(1);
     expect(deltaTables.size).toBe(1);
+  });
+
+  it('allows manual seat assignment beyond 10 on a full table up to MAX_MANUAL_SEAT_NUMBER', () => {
+    const fullTableRecords: RegistrationRecord[] = Array.from({ length: 10 }, (_, idx) =>
+      makeGuest(`g${idx + 1}`, `Guest ${idx + 1}`, 'Project Alpha', 1, idx + 1)
+    );
+    fullTableRecords.push(makeGuest('extra', 'Extra Guest', 'Project Alpha', null, null));
+
+    const manualAssign = resolveTableSeatAssignment(fullTableRecords, 'extra', 1, null, {
+      seatsPerTable: MAX_MANUAL_SEAT_NUMBER,
+    });
+    expect(manualAssign).toMatchObject({
+      ok: true,
+      targetTable: 1,
+      targetSeat: 11,
+    });
+
+    const withExtra = [
+      ...fullTableRecords.slice(0, 10),
+      makeGuest('extra', 'Extra Guest', 'Project Alpha', 1, 11),
+    ];
+    const snapshot = buildSeatingMap(withExtra);
+    expect(snapshot.tables[0].occupiedCount).toBe(11);
+    expect(snapshot.tables[0].seats[10].guest?.id).toBe('extra');
   });
 });

@@ -34,6 +34,7 @@ import { downloadPartyPassPng, prewarmPartyPassPng, printPartyPass } from '../ut
 import {
   DEFAULT_MAX_TABLES,
   DEFAULT_SEATS_PER_TABLE,
+  MAX_MANUAL_SEAT_NUMBER,
   MAX_TABLE_NUMBER,
   buildSeatingMap,
   packGuestsIntoTables,
@@ -298,19 +299,24 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
     if (
       (parsedTable !== null &&
         (!Number.isInteger(parsedTable) || parsedTable < 1 || parsedTable > MAX_TABLE_NUMBER)) ||
-      (parsedSeat !== null && (!Number.isInteger(parsedSeat) || parsedSeat < 1 || parsedSeat > 10))
+      (parsedSeat !== null &&
+        (!Number.isInteger(parsedSeat) || parsedSeat < 1 || parsedSeat > MAX_MANUAL_SEAT_NUMBER))
     ) {
-      setLoadError(`Table must be between 1 and ${MAX_TABLE_NUMBER}, and Seat between 1 and 10.`);
+      setLoadError(
+        `Table must be between 1 and ${MAX_TABLE_NUMBER}, and Seat between 1 and ${MAX_MANUAL_SEAT_NUMBER}.`
+      );
       return;
     }
 
     let plan = resolveTableSeatAssignment(records, rec.id, parsedTable, parsedSeat, {
       allowSwap: false,
+      seatsPerTable: MAX_MANUAL_SEAT_NUMBER,
     });
     let allowSwap = false;
     if (!plan.ok && parsedTable !== null && parsedSeat !== null) {
       const swapPlan = resolveTableSeatAssignment(records, rec.id, parsedTable, parsedSeat, {
         allowSwap: true,
+        seatsPerTable: MAX_MANUAL_SEAT_NUMBER,
       });
       if (swapPlan.ok && swapPlan.swappedWith) {
         const confirmed = window.confirm(
@@ -1077,7 +1083,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
                             <input
                               type="number"
                               min={1}
-                              max={10}
+                              max={MAX_MANUAL_SEAT_NUMBER}
                               value={editSeatNum}
                               onChange={(e) => setEditSeatNum(e.target.value)}
                               className="w-14 px-2 py-0.5 rounded bg-slate-900 border border-slate-600 text-xs text-white"

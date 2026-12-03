@@ -3,6 +3,7 @@ import { RegistrationRecord } from './registrationService';
 export const DEFAULT_SEATS_PER_TABLE = 10;
 export const DEFAULT_MAX_TABLES = 15;
 export const MAX_TABLE_NUMBER = 200;
+export const MAX_MANUAL_SEAT_NUMBER = 20;
 
 export interface SeatingSlot {
   seatNumber: number;
@@ -60,7 +61,14 @@ export function buildSeatingMap(
 
   for (let t = 1; t <= maxTable; t++) {
     const guests = byTable.get(t) ?? [];
-    const seats: SeatingSlot[] = Array.from({ length: capacity }, (_, idx) => ({
+    const maxExplicitSeat = guests.reduce(
+      (acc, g) =>
+        g.seat_number != null && g.seat_number > acc && g.seat_number <= MAX_MANUAL_SEAT_NUMBER
+          ? g.seat_number
+          : acc,
+      capacity
+    );
+    const seats: SeatingSlot[] = Array.from({ length: maxExplicitSeat }, (_, idx) => ({
       seatNumber: idx + 1,
       guest: null,
       overflowGuests: [],
@@ -81,7 +89,7 @@ export function buildSeatingMap(
       projectCounts.set(proj, (projectCounts.get(proj) ?? 0) + 1);
 
       const seatIdx = (guest.seat_number ?? 0) - 1;
-      if (seatIdx >= 0 && seatIdx < capacity) {
+      if (seatIdx >= 0 && seatIdx < maxExplicitSeat) {
         const slot = seats[seatIdx];
         if (!slot.guest) {
           slot.guest = guest;
