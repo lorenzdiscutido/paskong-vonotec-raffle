@@ -328,7 +328,7 @@ export async function recoverGuestPass(
       return {
         ok: false,
         error:
-          'No matching pass found. Check that your full name and project (or email/mobile) match what is on file.',
+          'No matching pass found. Check your name and selected project, or visit the Usher Desk.',
       };
     }
     return { ok: true, record: found };

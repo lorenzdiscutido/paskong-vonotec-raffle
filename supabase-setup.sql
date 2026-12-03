@@ -577,11 +577,13 @@ security definer
 set search_path = public
 as $$
 declare
-  v_name text := lower(trim(regexp_replace(coalesce(p_full_name, ''), '\s+', ' ', 'g')));
+  v_name text := lower(trim(regexp_replace(regexp_replace(coalesce(p_full_name, ''), '[.,]+', ' ', 'g'), '\s+', ' ', 'g')));
   v_contact text := nullif(lower(trim(coalesce(p_contact, ''))), '');
   v_digits text := regexp_replace(coalesce(p_contact, ''), '\D', '', 'g');
   v_tail text := case when length(v_digits) >= 10 then right(v_digits, 10) else null end;
   v_project text := nullif(lower(trim(regexp_replace(coalesce(p_project_name, ''), '\s+', ' ', 'g'))), '');
+  v_input_tokens text[];
+  v_token_match_count integer := 0;
 begin
   if char_length(v_name) < 2 then
     return;
@@ -590,6 +592,35 @@ begin
     return;
   end if;
 
+  if v_contact is not null and char_length(v_contact) >= 4 then
+    return query
+    select
+      r.id,
+      r.full_name,
+      r.email,
+      r.contact_number,
+      r.source,
+      r.project_name,
+      r.table_number,
+      r.seat_number,
+      r.door_checked_in_at,
+      r.created_at
+    from public.registrations r
+    where lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))) = v_name
+      and (
+        (r.email is not null and lower(trim(r.email)) = v_contact)
+        or (
+          v_tail is not null
+          and r.contact_number is not null
+          and length(regexp_replace(r.contact_number, '\D', '', 'g')) >= 10
+          and right(regexp_replace(r.contact_number, '\D', '', 'g'), 10) = v_tail
+        )
+      )
+    limit 1;
+    return;
+  end if;
+
+  -- 1. Try exact normalized name + project match first
   return query
   select
     r.id,
@@ -603,28 +634,55 @@ begin
     r.door_checked_in_at,
     r.created_at
   from public.registrations r
-  where lower(trim(regexp_replace(r.full_name, '\s+', ' ', 'g'))) = v_name
-    and (
-      (
-        v_contact is not null
-        and char_length(v_contact) >= 4
-        and (
-          (r.email is not null and lower(trim(r.email)) = v_contact)
-          or (
-            v_tail is not null
-            and r.contact_number is not null
-            and length(regexp_replace(r.contact_number, '\D', '', 'g')) >= 10
-            and right(regexp_replace(r.contact_number, '\D', '', 'g'), 10) = v_tail
-          )
-        )
-      )
-      or (
-        (v_contact is null or char_length(v_contact) < 4)
-        and v_project is not null
-        and lower(trim(regexp_replace(coalesce(r.project_name, ''), '\s+', ' ', 'g'))) = v_project
-      )
-    )
+  where lower(trim(regexp_replace(coalesce(r.project_name, ''), '\s+', ' ', 'g'))) = v_project
+    and lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))) = v_name
   limit 1;
+
+  if found then
+    return;
+  end if;
+
+  -- 2. Fallback: token-subset match within the same project (handles middle names like "Rhianne Joie Delmo" vs "Rhianne Delmo")
+  v_input_tokens := array_remove(string_to_array(v_name, ' '), '');
+  if coalesce(array_length(v_input_tokens, 1), 0) = 0 then
+    return;
+  end if;
+
+  select count(*)
+  into v_token_match_count
+  from public.registrations r
+  where lower(trim(regexp_replace(coalesce(r.project_name, ''), '\s+', ' ', 'g'))) = v_project
+    and (
+      string_to_array(lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))), ' ') <@ v_input_tokens
+      or v_input_tokens <@ string_to_array(lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))), ' ')
+    );
+
+  -- Require >= 2 tokens or a unique single match in that project
+  if v_token_match_count = 1 or (v_token_match_count > 1 and array_length(v_input_tokens, 1) >= 2) then
+    return query
+    select
+      r.id,
+      r.full_name,
+      r.email,
+      r.contact_number,
+      r.source,
+      r.project_name,
+      r.table_number,
+      r.seat_number,
+      r.door_checked_in_at,
+      r.created_at
+    from public.registrations r
+    where lower(trim(regexp_replace(coalesce(r.project_name, ''), '\s+', ' ', 'g'))) = v_project
+      and (
+        string_to_array(lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))), ' ') <@ v_input_tokens
+        or v_input_tokens <@ string_to_array(lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))), ' ')
+      )
+    order by abs(
+      coalesce(array_length(string_to_array(lower(trim(regexp_replace(regexp_replace(r.full_name, '[.,]+', ' ', 'g'), '\s+', ' ', 'g'))), ' '), 1), 0)
+      - array_length(v_input_tokens, 1)
+    ) asc
+    limit 1;
+  end if;
 end;
 $$;
 
