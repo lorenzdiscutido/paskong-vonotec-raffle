@@ -227,41 +227,6 @@ export const GuestLandingPage: React.FC<GuestLandingPageProps> = ({
           })}
         </div>
       </section>
-
-      {/* Bottom Sponsors Footer */}
-      <footer className="relative z-10 border-t border-white/10 bg-slate-950/70 backdrop-blur-md py-8 px-6 sm:px-10">
-        <div className="max-w-6xl mx-auto flex flex-col items-center gap-4 text-center">
-          <div className="text-[10px] font-bold tracking-[0.2em] uppercase text-amber-200/70">
-            Sponsors &amp; Partners
-          </div>
-
-          <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-6">
-            {cfg.sponsors.map((sponsor) => (
-              <div
-                key={sponsor.id}
-                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/85 border border-white/15 shadow-sm"
-              >
-                {sponsor.logoUrl ? (
-                  <img
-                    src={sponsor.logoUrl}
-                    alt={sponsor.name}
-                    className="h-7 w-7 rounded-full object-contain"
-                  />
-                ) : (
-                  <span
-                    className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shadow-xs ${sponsor.accentBg} ${sponsor.accentText}`}
-                  >
-                    {sponsor.monogram}
-                  </span>
-                )}
-                <span className="text-xs font-semibold text-slate-100">{sponsor.name}</span>
-              </div>
-            ))}
-          </div>
-
-          <p className="text-xs text-slate-400">{cfg.footerPartnershipNote}</p>
-        </div>
-      </footer>
     </div>
   );
 };
