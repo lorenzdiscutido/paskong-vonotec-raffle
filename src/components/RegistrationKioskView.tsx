@@ -72,7 +72,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
   const [registrationOpen, setRegistrationOpen] = useState(true);
   const [togglingOpen, setTogglingOpen] = useState(false);
   const [showFlaggedOnly, setShowFlaggedOnly] = useState(false);
-  const [tableFilter, setTableFilter] = useState<number | null>(null);
+  const [tableFilter, setTableFilter] = useState<number | 'unassigned' | null>(null);
   const [projectGroups, setProjectGroups] = useState<string[]>(() => [...PROJECT_GROUPS]);
   const [editingProjects, setEditingProjects] = useState(false);
   const [projectsDraft, setProjectsDraft] = useState('');
@@ -410,11 +410,20 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
       }));
   }, [records]);
 
+  const unassignedCount = useMemo(
+    () => records.filter((r) => r.table_number == null || r.seat_number == null).length,
+    [records]
+  );
+
   const filteredRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return records.filter((r) => {
       if (showFlaggedOnly && !suspiciousMap.has(r.id)) return false;
-      if (tableFilter !== null && r.table_number !== tableFilter) return false;
+      if (tableFilter === 'unassigned') {
+        if (r.table_number != null && r.seat_number != null) return false;
+      } else if (tableFilter !== null && r.table_number !== tableFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         r.full_name.toLowerCase().includes(q) ||
@@ -928,7 +937,7 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
             </div>
           </div>
 
-          {tableSummaries.length > 0 && (
+          {(tableSummaries.length > 0 || unassignedCount > 0) && (
             <div className="flex flex-wrap items-center gap-1.5 pb-3 mb-3 border-b border-slate-800/80">
               <span
                 className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
@@ -951,6 +960,21 @@ export const RegistrationKioskView: React.FC<RegistrationKioskViewProps> = ({
               >
                 All Tables ({records.length})
               </button>
+              {unassignedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTableFilter((cur) => (cur === 'unassigned' ? null : 'unassigned'))
+                  }
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition ${
+                    tableFilter === 'unassigned'
+                      ? 'bg-amber-400 text-slate-950 border-amber-300'
+                      : 'bg-rose-950/60 text-rose-200 border-rose-500/45 hover:border-rose-400'
+                  }`}
+                >
+                  Unassigned ({unassignedCount})
+                </button>
+              )}
               {tableSummaries.map((t) => (
                 <button
                   key={t.table}
